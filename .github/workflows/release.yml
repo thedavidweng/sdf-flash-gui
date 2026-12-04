@@ -36,9 +36,11 @@ jobs:
           tool: git-cliff@2.14.2
 
       - name: Generate CHANGELOG and release notes
+        env:
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           git cliff -o CHANGELOG.md
-          if [ "${{ github.ref_type }}" = "tag" ]; then
+          if [ "$REF_TYPE" = "tag" ]; then
             git cliff --current --strip header -o RELEASE_BODY.md
           else
             git cliff --latest --strip header -o RELEASE_BODY.md

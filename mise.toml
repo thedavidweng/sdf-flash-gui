@@ -1,6 +1,42 @@
 [tools]
-hk = "2.9.0"
+hk = "2.11.0"
+"aqua:jdx/jactionlint" = "2.6.0"
+zizmor = "1.31.1"
 rust = "stable"
 
 [hooks]
 postinstall = "hk install --mise"
+
+[tasks.check]
+run = """
+cargo fmt -- --check
+cargo clippy -- -D warnings
+cargo clippy -p sdf-flash-gui -p sdf-flash-gui-web --lib --target wasm32-unknown-unknown -- -D warnings
+"""
+
+[tasks.test]
+run = "cargo test"
+
+[tasks.lint-workflows]
+run = """
+jactionlint --profile default .github/workflows/*.yml
+zizmor --no-online-audits .github/workflows
+"""
+
+[tasks.conventions]
+run = '''
+for f in CLAUDE.md GEMINI.md .cursorrules .windsurfrules .clinerules CONTEXT.md .mise.toml; do
+  if [ -e "$f" ]; then echo "forbidden/legacy file: $f"; exit 1; fi
+done
+files=$(find src web -type f -name '*.rs' ! -name '*_test.rs' ! -path '*/tests/*' 2>/dev/null)
+if [ -n "$files" ]; then
+  total=$(printf '%s\n' "$files" | xargs cat | grep -cv '^[[:space:]]*$' || true)
+  comments=$(printf '%s\n' "$files" | xargs cat | grep -cE '^[[:space:]]*(//|/\*|\*)' || true)
+  if [ "$total" -gt 0 ] && [ "$comments" -gt $((total * 5 / 100)) ]; then
+    echo "comment budget exceeded: $comments comment lines > 5% of $total code lines"; exit 1
+  fi
+fi
+'''
+
+[tasks.gate]
+run = ["mise run check", "mise run test", "mise run lint-workflows ::: conventions"]
