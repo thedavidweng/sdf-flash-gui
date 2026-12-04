@@ -16,6 +16,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump rfd from 0.17.2 to 0.18.0 (#104)
 - **deps:** Bump the github-actions group with 5 updates (#105)
 - **deps:** Bump the github-actions group with 2 updates (#108)
+- **deps:** Bump the github-actions group with 4 updates (#111)
 
 ### 📚 Documentation
 
@@ -38,6 +39,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md
 - Correct the action-gh-release pin comment to v3.0.4 (#106)
 - **changelog:** Sync CHANGELOG.md (#107)
+- **changelog:** Sync CHANGELOG.md (#110)
+- Align repo with engineering standards (#112)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
