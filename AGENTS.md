@@ -3,7 +3,9 @@
 Cross-platform Rust GUI and CLI for dumping and flashing optical-drive firmware.
 
 - Every production code change must include matching test updates in the same commit.
-- Before committing/pushing, run `cargo fmt -- --check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- Before committing/pushing, run `mise run gate` (`cargo fmt -- --check`, `cargo clippy -- -D warnings`, `cargo test`, workflow lint, and conventions).
+- Keep this single root `AGENTS.md`; never add `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, or `.clinerules`.
+- Standards baseline: `thedavidweng/home` (`docs/standards.md`).
 - Hooks are managed by hk via mise; run `mise install` to install them. The pre-commit format check is mandatory: never bypass it with `--no-verify` or `HK=0`. CI runs clippy and tests.
 - Before non-trivial changes, read all existing [ADRs](docs/adr/).
 
