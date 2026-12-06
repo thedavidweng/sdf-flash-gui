@@ -443,7 +443,7 @@ pub fn show_main_ui(
     ui.add_space(GAP_SMALL);
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if state.runtime.busy {
+            if state.runtime.busy && state.runtime.active_operation.is_some() {
                 let stop_label = t(L10nKey::BtnStop, state.chrome.resolved_lang);
                 let stop_text = t(L10nKey::TooltipStop, state.chrome.resolved_lang);
                 let resp = ui
