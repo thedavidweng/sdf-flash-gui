@@ -13,8 +13,19 @@ pub const ENDPOINT: &str = "https://github.com/thedavidweng/sdf-flash-gui/releas
 
 /// Self-updates are offered on macOS and Windows; on Linux only AppImage
 /// installs self-update (`.deb` installs are updated by the package manager).
+/// On macOS the install must run from inside an `.app` bundle: the updater
+/// replaces the bundle in place, and a bare build binary's parent directory
+/// is not one.
 pub fn supported() -> bool {
-    cfg!(any(target_os = "macos", windows)) || std::env::var_os("APPIMAGE").is_some()
+    if cfg!(windows) {
+        return true;
+    }
+    if cfg!(target_os = "macos") {
+        return std::env::current_exe()
+            .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS"))
+            .unwrap_or(false);
+    }
+    std::env::var_os("APPIMAGE").is_some()
 }
 
 pub use cargo_packager_updater::Update;
@@ -110,9 +121,30 @@ mod tests {
 
     #[test]
     fn supported_matches_platform_rules() {
-        let expected =
-            cfg!(any(target_os = "macos", windows)) || std::env::var_os("APPIMAGE").is_some();
+        let expected = if cfg!(windows) {
+            true
+        } else if cfg!(target_os = "macos") {
+            std::env::current_exe()
+                .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS"))
+                .unwrap_or(false)
+        } else {
+            std::env::var_os("APPIMAGE").is_some()
+        };
         assert_eq!(supported(), expected);
+    }
+
+    #[test]
+    fn supported_is_false_without_appimage_on_linux() {
+        if cfg!(not(any(target_os = "macos", windows))) && std::env::var_os("APPIMAGE").is_none() {
+            assert!(!supported());
+        }
+    }
+
+    #[test]
+    fn supported_is_true_on_windows() {
+        if cfg!(windows) {
+            assert!(supported());
+        }
     }
 
     #[test]

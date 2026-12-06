@@ -288,7 +288,7 @@ impl App {
                 )
             };
             ui.label(text);
-            ui.add_enabled_ui(!installing, |ui| {
+            ui.add_enabled_ui(!installing && !self.state.runtime.busy, |ui| {
                 if ui.button(t(L10nKey::BtnInstallRelaunch, lang)).clicked() {
                     install_clicked = true;
                 }
@@ -299,6 +299,7 @@ impl App {
         });
         if install_clicked {
             self.update_installing = true;
+            self.state.runtime.busy = true;
             self.update_install_rx = Some(spawn_install(update));
         }
         if later_clicked {
@@ -332,6 +333,7 @@ impl eframe::App for App {
                     if rx.try_recv().is_ok() {
                         self.update_installing = false;
                         self.update_install_rx = None;
+                        self.state.runtime.busy = false;
                     }
                 }
             }
