@@ -209,6 +209,7 @@ struct App {
 }
 
 impl App {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     fn new(
         mut state: AppState,
         runner: std::sync::Arc<dyn crate::process::ProcessRunner>,
