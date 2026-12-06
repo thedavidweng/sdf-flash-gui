@@ -13,4 +13,6 @@ pub mod process_runner;
 pub mod sdf;
 #[cfg(test)]
 pub mod test_support;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod updater;
 pub mod warnings;
