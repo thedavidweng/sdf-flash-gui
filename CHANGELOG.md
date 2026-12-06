@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 Entries are generated from [Conventional Commits](https://www.conventionalcommits.org/).
 ## [Unreleased]
 
+### 🚀 Features
+
+- **updates:** In-app updates with cargo-packager-updater (#116)
+
 ### 🐛 Bug Fixes
 
 - Improve website accessibility and performance (#98)
@@ -17,6 +21,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump the github-actions group with 5 updates (#105)
 - **deps:** Bump the github-actions group with 2 updates (#108)
 - **deps:** Bump the github-actions group with 4 updates (#111)
+- **deps:** Bump sha2 from 0.11.1 to 0.11.3 (#114)
+- **deps:** Bump the github-actions group with 3 updates (#115)
 
 ### 📚 Documentation
 
@@ -41,6 +47,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md (#107)
 - **changelog:** Sync CHANGELOG.md (#110)
 - Align repo with engineering standards (#112)
+- **changelog:** Sync CHANGELOG.md (#113)
+- **updates:** Sync minisign public key with BWS signing key (#118)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
