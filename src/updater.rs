@@ -5,7 +5,7 @@
 
 /// Public key matching the minisign private key used to sign update payloads
 /// in the release workflow (`CARGO_PACKAGER_SIGN_PRIVATE_KEY`).
-pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJDQTQ4MzY5RUI5QzBGREIKUldUYkQ1enJhWU9rTEVMVk12ak84Y21UeGlSNnBTWGgzZ2lSQlZTWlNLZ2VVQklJRGIrSkpsMjYK";
+pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEyOTEwNEI0NUM2ODkzNkYKUldSdmsyaGN0QVNSRXZoa3pYWjFnbnYvMVJoL3Z6S1FaMDdPTUZ1eUlIK285NGIwajlXU0Nad3QK";
 
 /// Release manifest endpoint; `{{target}}`/`{{arch}}` are substituted by
 /// `cargo-packager-updater` with `macos`/`windows`/`linux` and the arch.
