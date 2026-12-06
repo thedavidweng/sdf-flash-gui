@@ -353,6 +353,10 @@ l10n_keys! {
     StatusNo,
     DialogFilterFirmware,
     DialogFilterExecutable,
+    UpdateAvailable,
+    UpdateInstalling,
+    BtnInstallRelaunch,
+    BtnLater,
 }
 
 pub fn t(key: L10nKey, lang: Language) -> &'static str {

@@ -207,5 +207,9 @@ pub(super) fn t_en(key: L10nKey) -> &'static str {
         L10nKey::StatusNo => "No",
         L10nKey::DialogFilterFirmware => "Firmware",
         L10nKey::DialogFilterExecutable => "Executable",
+        L10nKey::UpdateAvailable => "Version {version} is available.",
+        L10nKey::UpdateInstalling => "Installing update…",
+        L10nKey::BtnInstallRelaunch => "Install and Relaunch",
+        L10nKey::BtnLater => "Later",
     }
 }

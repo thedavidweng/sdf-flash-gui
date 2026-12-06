@@ -150,11 +150,22 @@ jobs:
       - name: Package release artifacts
         env:
           LDAI_UPDATE_INFORMATION: gh-releases-zsync|thedavidweng|sdf-flash-gui|latest|sdf-flash-gui_*_x86_64.AppImage.zsync
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
         run: |
           cargo packager --release --target ${{ matrix.target }}
           if [ "$RUNNER_OS" = Linux ]; then
             mv dist/.cargo-packager/appimage/*.AppImage.zsync dist/
           fi
+
+      - name: Write update manifest
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "sdf-flash-gui") | .version')"
+          if [ "$RUNNER_OS" = Linux ]; then payload=$(cd dist && ls *.AppImage); format=appimage; platform=linux
+          else payload=$(cd dist && ls *.msi); format=wix; platform=windows; fi
+          jq -n --arg v "$version" --arg sig "$(cat "dist/$payload.sig")" --arg f "$format" \
+            --arg url "https://github.com/thedavidweng/sdf-flash-gui/releases/download/v$version/$payload" \
+            '{version:$v, url:$url, signature:$sig, format:$f}' > "dist/update-$platform-x86_64.json"
 
       - name: Verify AppImage permissions and offline GUI startup
         if: runner.os == 'Linux'
@@ -183,6 +194,7 @@ jobs:
             dist/*.AppImage.zsync
             dist/*.deb
             dist/*.msi
+            dist/update-*.json
             dist/SHA256SUMS-${{ matrix.target }}.txt
 
   build-macos:
@@ -255,6 +267,8 @@ jobs:
       - run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package signed and notarized macOS release
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
         run: bash scripts/package-macos.sh "${{ matrix.target }}"
 
       # Preserve coordinated release creation and later asset replacement.
@@ -265,6 +279,8 @@ jobs:
           generate_release_notes: false
           files: |
             dist/*.dmg
+            dist/*.app.tar.gz
+            dist/update-macos-*.json
             dist/SHA256SUMS-${{ matrix.target }}.txt
 
       - name: Remove signing material
