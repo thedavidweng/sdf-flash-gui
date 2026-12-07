@@ -527,12 +527,18 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 #[cfg(target_family = "unix")]
+#[allow(unsafe_code)]
 fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.is_file()
-        && std::fs::metadata(path)
-            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a null-terminated string that lives for the call.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
 }
 
 #[cfg(not(any(target_os = "windows", target_family = "unix")))]
@@ -601,6 +607,24 @@ mod tests {
             find_in_path_with("probe-tool", path_env).as_deref(),
             Some(executable.to_str().unwrap())
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_family = "unix")]
+    #[test]
+    fn find_in_path_with_rejects_execute_bit_for_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "sdf-flash-gui-path-access-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = root.join("other-user-only-tool");
+        std::fs::write(&executable, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o001)).unwrap();
+        assert!(find_in_path_with("other-user-only-tool", root.as_os_str()).is_none());
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o100)).unwrap();
+        assert!(find_in_path_with("other-user-only-tool", root.as_os_str()).is_some());
         let _ = std::fs::remove_dir_all(root);
     }
 

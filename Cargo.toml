@@ -17,6 +17,9 @@ sha2 = "0.11"
 thiserror = "2"
 sys-locale = "0.3"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.18"
 cargo-packager-updater = "=0.2.3"
