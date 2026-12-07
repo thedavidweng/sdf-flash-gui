@@ -55,91 +55,126 @@ pub fn interpret_info(device: &str, info_output: &str) -> ProbeInterpretation {
 
 /// Classify drive safety from a drive-list label and SDFtool `--info` output.
 pub fn classify_drive_safety(drive_label: &str, info_output: &str) -> DriveSafety {
-    let mt1959 = info_output
-        .lines()
-        .any(|line| line.contains(":MT1959") || line.contains(" MT1959"));
-    let mt1939 = !mt1959
-        && info_output
-            .lines()
-            .any(|line| line.contains(":MT1939") || line.contains(" MT1939"));
-    let mtk_mode = info_output
-        .lines()
-        .find(|line| line.contains("mtk:19:59"))
-        .and_then(extract_mtk_mode);
+    let scan = scan_info_output(info_output);
     let firmware_date_prefix = firmware_db::extract_firmware_date_from_text(drive_label)
         .or_else(|| firmware_db::extract_firmware_date_from_text(info_output));
     let encrypted_firmware = matches!(
         firmware_date_prefix,
         Some(prefix) if prefix >= firmware_db::ENCRYPTED_FIRMWARE_YEAR_THRESHOLD
-    ) && mtk_mode != Some('M');
-
-    let libredrive = classify_libredrive_status(info_output);
-    let sdf_version = info_output
-        .lines()
-        .find_map(|line| line.strip_prefix("SDF.bin version: ").map(str::trim))
-        .map(|s| s.to_string());
+    ) && scan.mtk_mode != Some('M');
 
     DriveSafety {
-        mt1959,
-        mt1939,
+        mt1959: scan.mt1959,
+        mt1939: !scan.mt1959 && scan.mt1939,
         encrypted_firmware,
         firmware_date_prefix,
-        mtk_mode,
-        libredrive,
-        sdf_version,
+        mtk_mode: scan.mtk_mode,
+        libredrive: scan.libredrive_status(),
+        sdf_version: scan.sdf_version,
     }
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+#[derive(Default)]
+struct InfoScan {
+    mt1959: bool,
+    mt1939: bool,
+    mtk_mode: Option<char>,
+    sdf_version: Option<String>,
+    explicit_libredrive: Option<LibreDriveStatus>,
+    specific_present: bool,
+    specific_absent: bool,
+    mentions_libredrive: bool,
+}
+
+impl InfoScan {
+    fn observe_line(&mut self, line: &str) {
+        self.mt1959 |= line.contains(":MT1959") || line.contains(" MT1959");
+        self.mt1939 |= line.contains(":MT1939") || line.contains(" MT1939");
+        if self.mtk_mode.is_none() && line.contains("mtk:19:59") {
+            self.mtk_mode = extract_mtk_mode(line);
+        }
+        if self.sdf_version.is_none() {
+            if let Some(version) = line.strip_prefix("SDF.bin version: ").map(str::trim) {
+                self.sdf_version = Some(version.to_string());
+            }
+        }
+
+        let trimmed = line.trim();
+        if trimmed.contains("Drive Specific SDF")
+            && trimmed.contains("present")
+            && !trimmed.contains("not present")
+        {
+            self.specific_present = true;
+        }
+        self.specific_absent |= trimmed.contains("Drive Specific SDF not present");
+        self.mentions_libredrive |= trimmed.contains("LibreDrive");
+
+        if self.explicit_libredrive.is_some() {
+            return;
+        }
+        if let Some(rest) = trimmed.strip_prefix("8102:") {
+            let status = rest.trim();
+            if status.eq_ignore_ascii_case("Enabled") {
+                self.explicit_libredrive = Some(LibreDriveStatus::Enabled);
+            } else if contains_ascii_ignore_case(status, "not possible")
+                || status.eq_ignore_ascii_case("Disabled")
+            {
+                self.explicit_libredrive = Some(LibreDriveStatus::NotAvailable);
+            } else if contains_ascii_ignore_case(status, "possible") {
+                self.explicit_libredrive = Some(LibreDriveStatus::PossibleNotEnabled);
+            }
+            return;
+        }
+        if contains_ascii_ignore_case(trimmed, "not possible") {
+            self.explicit_libredrive = Some(LibreDriveStatus::NotAvailable);
+        } else if contains_ascii_ignore_case(trimmed, "possible")
+            && contains_ascii_ignore_case(trimmed, "not yet")
+        {
+            self.explicit_libredrive = Some(LibreDriveStatus::PossibleNotEnabled);
+        } else if trimmed.eq_ignore_ascii_case("Enabled") {
+            self.explicit_libredrive = Some(LibreDriveStatus::Enabled);
+        }
+    }
+
+    fn libredrive_status(&self) -> LibreDriveStatus {
+        if let Some(status) = self.explicit_libredrive {
+            return status;
+        }
+        if self.specific_present {
+            return LibreDriveStatus::Enabled;
+        }
+        if self.specific_absent && self.mentions_libredrive {
+            return LibreDriveStatus::NotAvailable;
+        }
+        LibreDriveStatus::Unknown
+    }
+}
+
+fn scan_info_output(info_output: &str) -> InfoScan {
+    let mut scan = InfoScan::default();
+    for line in info_output.lines() {
+        scan.observe_line(line);
+    }
+    scan
 }
 
 /// Parse LibreDrive status from `sdftool --info` text.
 ///
 /// Prefer explicit Identification SDF status (`Possible, not yet enabled` /
 /// `Enabled`). Fall back to Drive Specific SDF present/not present.
-pub(crate) fn classify_libredrive_status(info_output: &str) -> LibreDriveStatus {
-    for line in info_output.lines() {
-        let t = line.trim();
-        let t_lower = t.to_ascii_lowercase();
-
-        if let Some(rest) = t.strip_prefix("8102:") {
-            let r = rest.trim();
-            let r_lower = r.to_ascii_lowercase();
-            if r.eq_ignore_ascii_case("Enabled") {
-                return LibreDriveStatus::Enabled;
-            }
-            if r_lower.contains("not possible") || r.eq_ignore_ascii_case("Disabled") {
-                return LibreDriveStatus::NotAvailable;
-            }
-            if r_lower.contains("possible") {
-                return LibreDriveStatus::PossibleNotEnabled;
-            }
-            continue;
-        }
-
-        if t_lower.contains("not possible") {
-            return LibreDriveStatus::NotAvailable;
-        }
-        if t_lower.contains("possible") && t_lower.contains("not yet") {
-            return LibreDriveStatus::PossibleNotEnabled;
-        }
-        if t.eq_ignore_ascii_case("Enabled") {
-            return LibreDriveStatus::Enabled;
-        }
-    }
-
-    let has_specific_present = info_output.lines().any(|line| {
-        let l = line.trim();
-        l.contains("Drive Specific SDF") && l.contains("present") && !l.contains("not present")
-    });
-    if has_specific_present {
-        return LibreDriveStatus::Enabled;
-    }
-    let has_specific_absent = info_output
-        .lines()
-        .any(|line| line.contains("Drive Specific SDF not present"));
-    let mentions_libredrive = info_output.contains("LibreDrive");
-    if has_specific_absent && mentions_libredrive {
-        return LibreDriveStatus::NotAvailable;
-    }
-    LibreDriveStatus::Unknown
+#[cfg(test)]
+fn classify_libredrive_status(info_output: &str) -> LibreDriveStatus {
+    scan_info_output(info_output).libredrive_status()
 }
 
 fn extract_mtk_mode(line: &str) -> Option<char> {
@@ -562,5 +597,28 @@ Drive Specific SDF not present
         let dm = parse_identity_from_info("/dev/sr0", output);
         assert_eq!(dm.vendor, "HL-DT-ST");
         assert_eq!(dm.model, "BU40N");
+    }
+    #[test]
+    fn contains_ascii_ignore_case_matches_without_allocating_case_copy() {
+        assert!(contains_ascii_ignore_case(
+            "Status: Possible, NOT YET enabled",
+            "not yet"
+        ));
+        assert!(contains_ascii_ignore_case("NOT POSSIBLE", "not possible"));
+        assert!(!contains_ascii_ignore_case("enabled", "not possible"));
+        assert!(!contains_ascii_ignore_case("short", "longer needle"));
+        assert!(contains_ascii_ignore_case("anything", ""));
+    }
+
+    #[test]
+    fn classify_single_pass_collects_all_safety_fields() {
+        let output = "SDF.bin version: 0x00A6\nDrive platform: MT1959\ninternal: mtk:19:59: H\n8102:Enabled\n";
+        let safety = classify_drive_safety("BU40N_21200507", output);
+        assert!(safety.mt1959);
+        assert!(!safety.mt1939);
+        assert_eq!(safety.mtk_mode, Some('H'));
+        assert_eq!(safety.sdf_version.as_deref(), Some("0x00A6"));
+        assert_eq!(safety.libredrive, LibreDriveStatus::Enabled);
+        assert!(safety.encrypted_firmware);
     }
 }
