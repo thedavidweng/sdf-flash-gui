@@ -483,7 +483,17 @@ pub fn find_sdf_bin() -> String {
 
 pub(crate) fn find_in_path(name: &str) -> Option<String> {
     let path_env = std::env::var_os("PATH")?;
+    #[cfg(target_os = "windows")]
+    let path_env = std::env::current_dir()
+        .ok()
+        .and_then(|current_dir| prepend_path_entry(&path_env, current_dir))
+        .unwrap_or(path_env);
     find_in_path_with(name, &path_env)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn prepend_path_entry(path_env: &OsStr, entry: PathBuf) -> Option<std::ffi::OsString> {
+    std::env::join_paths(std::iter::once(entry).chain(std::env::split_paths(path_env))).ok()
 }
 
 fn find_in_path_with(name: &str, path_env: &OsStr) -> Option<String> {
@@ -581,6 +591,16 @@ mod tests {
                 assert!(name.contains(expect));
             }
         }
+    }
+
+    #[test]
+    fn prepend_path_entry_puts_entry_first() {
+        let first = PathBuf::from("first-path-entry");
+        let existing = PathBuf::from("existing-path-entry");
+        let path_env = std::env::join_paths([existing.as_os_str()]).unwrap();
+        let prepended = prepend_path_entry(&path_env, first.clone()).unwrap();
+        let entries: Vec<PathBuf> = std::env::split_paths(&prepended).collect();
+        assert_eq!(entries, vec![first, existing]);
     }
 
     #[test]
