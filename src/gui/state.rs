@@ -293,10 +293,14 @@ impl AppState {
         let msg_start = if old_len == 0 {
             0
         } else {
-            let ended_with_newline = self.runtime.log_text.as_bytes()[old_len - 1] == b'\n';
+            let last_byte = self.runtime.log_text.as_bytes()[old_len - 1];
             self.runtime.log_text.push('\n');
-            if ended_with_newline {
+            if last_byte == b'\n' {
                 self.runtime.log_line_offsets.push(old_len..old_len);
+            } else if last_byte == b'\r' {
+                if let Some(last_line) = self.runtime.log_line_offsets.last_mut() {
+                    last_line.end -= 1;
+                }
             }
             old_len + 1
         };
@@ -581,6 +585,18 @@ mod tests {
             state.log(msg);
             assert_log_cache_matches_lines(&state);
         }
+    }
+
+    #[test]
+    fn log_line_cache_reclassifies_carriage_return_before_appended_newline() {
+        let mut state = AppState::new_no_backend();
+        state.log("alpha\r");
+        assert_eq!(state.runtime.log_line(0), Some("alpha\r"));
+        assert_log_cache_matches_lines(&state);
+        state.log("beta");
+        assert_eq!(state.runtime.log_line(0), Some("alpha"));
+        assert_eq!(state.runtime.log_line(1), Some("beta"));
+        assert_log_cache_matches_lines(&state);
     }
 
     #[test]
