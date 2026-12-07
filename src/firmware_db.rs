@@ -1401,8 +1401,6 @@ mod tests {
 
     #[test]
     fn extract_model_earlier_model_wins_regardless_of_position() {
-        // BH40N (desktop idx 19) appears before BW-16D1HT (idx 0) in the
-        // binary, but the higher-priority BW-16D1HT still wins.
         let mut data = vec![0u8; 4096];
         data[100..105].copy_from_slice(b"BH40N");
         data[200..209].copy_from_slice(b"BW-16D1HT");
@@ -1426,7 +1424,6 @@ mod tests {
 
     #[test]
     fn compare_versions_overflowing_numeric_segment_falls_back_to_string() {
-        // Segment exceeds u32 range: treated as non-numeric, string compare.
         assert_eq!(
             compare_versions("99999999999.0", "1.0"),
             FlashDirection::Downgrade
@@ -1441,9 +1438,9 @@ mod tests {
 
     #[test]
     fn parse_date_prefix_bytes_rejects_invalid() {
-        assert_eq!(parse_date_prefix_bytes(b"212013070917"), None); // month 13
-        assert_eq!(parse_date_prefix_bytes(b"212005320917"), None); // day 32
-        assert_eq!(parse_date_prefix_bytes(b"199905070917"), None); // year < 2000
+        assert_eq!(parse_date_prefix_bytes(b"212013070917"), None);
+        assert_eq!(parse_date_prefix_bytes(b"212005320917"), None);
+        assert_eq!(parse_date_prefix_bytes(b"199905070917"), None);
     }
 
     #[test]
