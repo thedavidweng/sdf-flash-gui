@@ -5,6 +5,7 @@ use crate::process::OperationControl;
 
 use super::OperationMode;
 
+use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +136,7 @@ pub struct OperationRuntime {
     pub busy: bool,
     pub probing: bool,
     pub log_text: String,
+    log_line_offsets: Vec<Range<usize>>,
     pub stop_dialog: StopDialog,
     pub active_operation: Option<Arc<OperationControl>>,
     pub probe_control: Option<Arc<OperationControl>>,
@@ -142,6 +144,18 @@ pub struct OperationRuntime {
     pub probing_drive: Option<usize>,
     /// User declined force-kill; keep the UI locked until the backend exits.
     pub waiting_for_backend_stop: bool,
+}
+
+impl OperationRuntime {
+    pub fn log_line_count(&self) -> usize {
+        self.log_line_offsets.len()
+    }
+
+    pub fn log_line(&self, idx: usize) -> Option<&str> {
+        self.log_line_offsets
+            .get(idx)
+            .map(|range| &self.log_text[range.clone()])
+    }
 }
 
 pub struct AppState {
@@ -211,6 +225,7 @@ impl AppState {
                 busy: false,
                 probing: false,
                 log_text: String::new(),
+                log_line_offsets: Vec::new(),
                 stop_dialog: StopDialog::None,
                 active_operation: None,
                 probe_control: None,
@@ -271,29 +286,58 @@ impl AppState {
     }
 
     pub fn log(&mut self, msg: &str) {
-        if !self.runtime.log_text.is_empty() {
-            self.runtime.log_text.push('\n');
+        if self.runtime.log_text.is_empty() && msg.is_empty() {
+            return;
         }
+        let old_len = self.runtime.log_text.len();
+        let msg_start = if old_len == 0 {
+            0
+        } else {
+            let last_byte = self.runtime.log_text.as_bytes()[old_len - 1];
+            self.runtime.log_text.push('\n');
+            if last_byte == b'\n' {
+                self.runtime.log_line_offsets.push(old_len..old_len);
+            } else if last_byte == b'\r' {
+                if let Some(last_line) = self.runtime.log_line_offsets.last_mut() {
+                    last_line.end -= 1;
+                }
+            }
+            old_len + 1
+        };
         self.runtime.log_text.push_str(msg);
+        push_line_ranges(&mut self.runtime.log_line_offsets, msg, msg_start);
         self.trim_log();
     }
 
     fn trim_log(&mut self) {
-        let line_count = self.runtime.log_text.matches('\n').count() + 1;
+        let line_count = self.runtime.log_line_offsets.len();
         if line_count <= LOG_MAX_LINES {
             return;
         }
         let drop_lines = line_count - (LOG_MAX_LINES - 1);
-        let cut_from = self
+        let Some(cut_from) = self
             .runtime
-            .log_text
-            .match_indices('\n')
-            .nth(drop_lines - 1)
-            .map_or(0, |(i, _)| i + 1);
+            .log_line_offsets
+            .get(drop_lines)
+            .map(|range| range.start)
+        else {
+            return;
+        };
         let mut truncated = String::from(t(L10nKey::LogTruncated, self.chrome.resolved_lang));
         truncated.push('\n');
-        truncated.push_str(&self.runtime.log_text[cut_from..]);
-        self.runtime.log_text = truncated;
+        let prefix_len = truncated.len();
+        self.runtime.log_text.replace_range(..cut_from, &truncated);
+        self.runtime.log_line_offsets.drain(..drop_lines);
+        for range in &mut self.runtime.log_line_offsets {
+            if cut_from >= prefix_len {
+                range.start -= cut_from - prefix_len;
+                range.end -= cut_from - prefix_len;
+            } else {
+                range.start += prefix_len - cut_from;
+                range.end += prefix_len - cut_from;
+            }
+        }
+        self.runtime.log_line_offsets.insert(0, 0..prefix_len - 1);
     }
 
     pub fn selected_drive(&self) -> Option<&Drive> {
@@ -417,6 +461,22 @@ impl AppState {
     }
 }
 
+fn push_line_ranges(offsets: &mut Vec<Range<usize>>, msg: &str, base: usize) {
+    let mut line_start = 0;
+    for (newline_idx, _) in msg.match_indices('\n') {
+        let line_end = if newline_idx > 0 && msg.as_bytes()[newline_idx - 1] == b'\r' {
+            newline_idx - 1
+        } else {
+            newline_idx
+        };
+        offsets.push(base + line_start..base + line_end);
+        line_start = newline_idx + 1;
+    }
+    if line_start < msg.len() {
+        offsets.push(base + line_start..base + msg.len());
+    }
+}
+
 /// Map OS backend discovery into `(backend, tool_path, auto_detected)`.
 ///
 /// Kept free of `drive::` I/O so both outcomes are unit-testable; `AppState::with_persisted`
@@ -431,6 +491,14 @@ fn resolved_discovered_backend(found: Option<(Backend, String)>) -> (Backend, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_log_cache_matches_lines(state: &AppState) {
+        let expected: Vec<&str> = state.runtime.log_text.lines().collect();
+        let cached: Vec<&str> = (0..state.runtime.log_line_count())
+            .map(|idx| state.runtime.log_line(idx).unwrap())
+            .collect();
+        assert_eq!(cached, expected);
+    }
 
     #[test]
     fn resolved_discovered_backend_some() {
@@ -476,6 +544,59 @@ mod tests {
         assert_eq!(state.runtime.log_text, "first");
         state.log("second");
         assert_eq!(state.runtime.log_text, "first\nsecond");
+    }
+
+    #[test]
+    fn log_line_cache_matches_lines_for_multiline_messages() {
+        let mut state = AppState::new_no_backend();
+        state.log("alpha\nbeta");
+        state.log("gamma");
+        assert_eq!(state.runtime.log_line_count(), 3);
+        assert_eq!(state.runtime.log_line(0), Some("alpha"));
+        assert_eq!(state.runtime.log_line(1), Some("beta"));
+        assert_eq!(state.runtime.log_line(2), Some("gamma"));
+        assert_eq!(state.runtime.log_line(3), None);
+        assert_log_cache_matches_lines(&state);
+    }
+
+    #[test]
+    fn log_line_cache_matches_lines_across_trailing_newline_boundary() {
+        let mut state = AppState::new_no_backend();
+        state.log("alpha\n");
+        state.log("beta");
+        assert_eq!(state.runtime.log_line_count(), 3);
+        assert_eq!(state.runtime.log_line(1), Some(""));
+        assert_log_cache_matches_lines(&state);
+    }
+
+    #[test]
+    fn log_line_cache_strips_crlf_carriage_returns() {
+        let mut state = AppState::new_no_backend();
+        state.log("alpha\r\nbeta");
+        assert_eq!(state.runtime.log_line(0), Some("alpha"));
+        assert_eq!(state.runtime.log_line(1), Some("beta"));
+        assert_log_cache_matches_lines(&state);
+    }
+
+    #[test]
+    fn log_line_cache_matches_lines_after_empty_and_blank_messages() {
+        let mut state = AppState::new_no_backend();
+        for msg in ["first", "", "\n", "second\r\nthird\n", "", "fourth"] {
+            state.log(msg);
+            assert_log_cache_matches_lines(&state);
+        }
+    }
+
+    #[test]
+    fn log_line_cache_reclassifies_carriage_return_before_appended_newline() {
+        let mut state = AppState::new_no_backend();
+        state.log("alpha\r");
+        assert_eq!(state.runtime.log_line(0), Some("alpha\r"));
+        assert_log_cache_matches_lines(&state);
+        state.log("beta");
+        assert_eq!(state.runtime.log_line(0), Some("alpha"));
+        assert_eq!(state.runtime.log_line(1), Some("beta"));
+        assert_log_cache_matches_lines(&state);
     }
 
     #[test]
@@ -623,8 +744,10 @@ mod tests {
         }
         let lines: Vec<&str> = state.runtime.log_text.lines().collect();
         assert!(lines.len() <= LOG_MAX_LINES);
+        assert_eq!(state.runtime.log_line_count(), lines.len());
         assert!(state.runtime.log_text.contains("truncated"));
         assert_eq!(lines.last().copied(), Some("line 549"));
+        assert_log_cache_matches_lines(&state);
     }
 
     #[test]
