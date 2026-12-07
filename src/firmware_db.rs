@@ -14,11 +14,16 @@ use sha2::{Digest, Sha256};
 /// images are ~2 MiB; anything near this limit is not a firmware file.
 pub const MAX_FIRMWARE_BYTES: u64 = 64 * 1024 * 1024;
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 pub fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let digest = Sha256::digest(data);
+    let mut out = String::with_capacity(64);
+    for &b in digest.iter() {
+        out.push(HEX_LOWER[(b >> 4) as usize] as char);
+        out.push(HEX_LOWER[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,25 +37,32 @@ pub fn compare_versions(current: &str, target: &str) -> FlashDirection {
     if current == target {
         return FlashDirection::Same;
     }
-    let c_parts: Option<Vec<u32>> = current.split(['.', '-']).map(|p| p.parse().ok()).collect();
-    let t_parts: Option<Vec<u32>> = target.split(['.', '-']).map(|p| p.parse().ok()).collect();
-    if let (Some(cp), Some(tp)) = (&c_parts, &t_parts) {
-        let max_len = cp.len().max(tp.len());
-        for i in 0..max_len {
-            let c = cp.get(i).copied().unwrap_or(0);
-            let t = tp.get(i).copied().unwrap_or(0);
-            match c.cmp(&t) {
-                std::cmp::Ordering::Less => return FlashDirection::Upgrade,
-                std::cmp::Ordering::Greater => return FlashDirection::Downgrade,
-                std::cmp::Ordering::Equal => continue,
-            }
+    let parse_segment = |p: &str| p.parse::<u32>().ok();
+    let mut c_parts = current.split(['.', '-']).map(parse_segment);
+    let mut t_parts = target.split(['.', '-']).map(parse_segment);
+    if !current
+        .split(['.', '-'])
+        .chain(target.split(['.', '-']))
+        .all(|p| p.parse::<u32>().is_ok())
+    {
+        if current < target {
+            return FlashDirection::Upgrade;
         }
-        return FlashDirection::Same;
+        return FlashDirection::Downgrade;
     }
-    if current < target {
-        FlashDirection::Upgrade
-    } else {
-        FlashDirection::Downgrade
+    loop {
+        let c = c_parts.next();
+        let t = t_parts.next();
+        if c.is_none() && t.is_none() {
+            return FlashDirection::Same;
+        }
+        let c_val = c.flatten().unwrap_or(0);
+        let t_val = t.flatten().unwrap_or(0);
+        match c_val.cmp(&t_val) {
+            std::cmp::Ordering::Less => return FlashDirection::Upgrade,
+            std::cmp::Ordering::Greater => return FlashDirection::Downgrade,
+            std::cmp::Ordering::Equal => continue,
+        }
     }
 }
 
@@ -60,6 +72,9 @@ pub struct FirmwareSdfInfo {
 }
 
 fn check_firmware_sdf(firmware_data: &[u8]) -> Option<FirmwareSdfInfo> {
+    if !firmware_data.starts_with(crate::sdf::SDF0_MAGIC) {
+        return None;
+    }
     let mut cursor = std::io::Cursor::new(firmware_data);
     let container = sdf::parse_sdf0(&mut cursor).ok()?;
     Some(FirmwareSdfInfo {
@@ -258,11 +273,38 @@ fn pcb_to_form_factor(pcb: &str) -> DriveFormFactor {
 
 /// Search for a known drive model name in the firmware binary.
 /// Uses byte-level matching so it works on non-UTF-8 binary data.
+///
+/// Single pass over the search region keyed on each model's first byte.
+/// Model priority is the `known_models()` iteration order: a match anywhere
+/// in the region for an earlier model beats any match for a later one, so
+/// the scan only ends early once the highest-priority model (index 0) hits.
 fn extract_model(data: &[u8]) -> Option<String> {
     let search_region = &data[..data.len().min(256 * 1024)];
-    crate::platform::known_models()
-        .find(|m| search_region.windows(m.len()).any(|w| w == m.as_bytes()))
-        .map(str::to_string)
+    let models: Vec<&'static str> = crate::platform::known_models().collect();
+    let mut best_idx: Option<usize> = None;
+    for pos in 0..search_region.len() {
+        let byte = search_region[pos];
+        for (idx, model) in models.iter().enumerate() {
+            if best_idx.is_some_and(|b| idx >= b) {
+                break;
+            }
+            let m = model.as_bytes();
+            if m.first() != Some(&byte) {
+                continue;
+            }
+            if pos + m.len() > search_region.len() {
+                continue;
+            }
+            if &search_region[pos..pos + m.len()] == m {
+                best_idx = Some(idx);
+                break;
+            }
+        }
+        if best_idx == Some(0) {
+            break;
+        }
+    }
+    best_idx.map(|idx| models[idx].to_string())
 }
 
 /// Analyze a firmware binary to extract metadata without relying on filename.
@@ -310,12 +352,37 @@ fn extract_firmware_date_from_binary(data: &[u8]) -> Option<u32> {
         if !(10..=12).contains(&run_len) {
             continue;
         }
-        let s = std::str::from_utf8(&data[start..i]).expect("ascii digits are valid utf-8");
-        if let Some(year_prefix) = parse_date_prefix(s) {
+        if let Some(year_prefix) = parse_date_prefix_bytes(&data[start..i]) {
             return Some(year_prefix);
         }
     }
     None
+}
+
+/// Validate 8–12 ASCII digit bytes as a firmware date and return the
+/// 4-digit year prefix. The caller guarantees the input is 8–12 ASCII digits.
+fn parse_date_prefix_bytes(digits: &[u8]) -> Option<u32> {
+    if digits.len() < 8 {
+        return None;
+    }
+    let value = |from: usize, to: usize| -> u32 {
+        digits[from..to]
+            .iter()
+            .fold(0u32, |acc, &b| acc * 10 + u32::from(b - b'0'))
+    };
+    let year = value(0, 4);
+    let month = value(4, 6);
+    let day = value(6, 8);
+    if !(2000..=2199).contains(&year) {
+        return None;
+    }
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(year)
 }
 
 /// Validate an 8–12 digit string as a firmware date and return the 4-digit
@@ -1321,5 +1388,66 @@ mod tests {
     fn known_firmware_non_encrypted_flags_are_false() {
         let non_encrypted = KNOWN_FIRMWARES.iter().filter(|f| !f.is_encrypted).count();
         assert_eq!(non_encrypted, 14);
+    }
+
+    #[test]
+    fn sha256_hex_is_lowercase_64_chars() {
+        let hash = sha256_hex(b"firmware");
+        assert_eq!(hash.len(), 64);
+        assert!(hash
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn extract_model_earlier_model_wins_regardless_of_position() {
+        // BH40N (desktop idx 19) appears before BW-16D1HT (idx 0) in the
+        // binary, but the higher-priority BW-16D1HT still wins.
+        let mut data = vec![0u8; 4096];
+        data[100..105].copy_from_slice(b"BH40N");
+        data[200..209].copy_from_slice(b"BW-16D1HT");
+        assert_eq!(extract_model(&data), Some("BW-16D1HT".to_string()));
+    }
+
+    #[test]
+    fn extract_model_single_match_at_region_end() {
+        let mut data = vec![0u8; 256 * 1024];
+        let pos = 256 * 1024 - 5;
+        data[pos..pos + 5].copy_from_slice(b"BU40N");
+        assert_eq!(extract_model(&data), Some("BU40N".to_string()));
+    }
+
+    #[test]
+    fn extract_model_truncated_match_at_end_is_not_found() {
+        let mut data = vec![0u8; 100];
+        data[97..100].copy_from_slice(b"BU4");
+        assert_eq!(extract_model(&data), None);
+    }
+
+    #[test]
+    fn compare_versions_overflowing_numeric_segment_falls_back_to_string() {
+        // Segment exceeds u32 range: treated as non-numeric, string compare.
+        assert_eq!(
+            compare_versions("99999999999.0", "1.0"),
+            FlashDirection::Downgrade
+        );
+    }
+
+    #[test]
+    fn parse_date_prefix_bytes_valid() {
+        assert_eq!(parse_date_prefix_bytes(b"212005070917"), Some(2120));
+        assert_eq!(parse_date_prefix_bytes(b"21181029"), Some(2118));
+    }
+
+    #[test]
+    fn parse_date_prefix_bytes_rejects_invalid() {
+        assert_eq!(parse_date_prefix_bytes(b"212013070917"), None); // month 13
+        assert_eq!(parse_date_prefix_bytes(b"212005320917"), None); // day 32
+        assert_eq!(parse_date_prefix_bytes(b"199905070917"), None); // year < 2000
+    }
+
+    #[test]
+    fn check_firmware_sdf_fast_path_rejects_non_sdf0() {
+        assert!(check_firmware_sdf(b"not an sdf file at all").is_none());
     }
 }
