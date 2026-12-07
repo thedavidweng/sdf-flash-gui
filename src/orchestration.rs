@@ -55,6 +55,21 @@ impl std::fmt::Display for BackendOpError {
     }
 }
 
+/// Map a [`ProcessRunner`] outcome to the shared [`BackendOpError`] contract:
+/// the `Cancelled`, `NeedsForceKill`, and spawn-error arms are uniform across
+/// every backend operation; only the `Completed` arm is operation-specific.
+fn map_run_outcome<T>(
+    outcome: Result<CommandRunOutcome, String>,
+    on_completed: impl FnOnce(CommandOutput) -> Result<T, BackendOpError>,
+) -> Result<T, BackendOpError> {
+    match outcome {
+        Ok(CommandRunOutcome::Completed(out)) => on_completed(out),
+        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
+        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
+        Err(e) => Err(BackendOpError::Failed(e)),
+    }
+}
+
 // ── Probe ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -83,8 +98,9 @@ pub fn probe_drive_with(
     control: Option<&OperationControl>,
 ) -> Result<ProbeResult, BackendOpError> {
     let cmd = command::plan_drive_info(backend, tool_path, device);
-    match runner.run_command(&cmd.program, &cmd.args, control) {
-        Ok(CommandRunOutcome::Completed(out)) => {
+    map_run_outcome(
+        runner.run_command(&cmd.program, &cmd.args, control),
+        |out| {
             let combined = out.combined();
             if !out.success() {
                 return Err(BackendOpError::Failed(if combined.is_empty() {
@@ -94,11 +110,8 @@ pub fn probe_drive_with(
                 }));
             }
             Ok(probe_from_output(device, &combined))
-        }
-        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
-        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
-        Err(e) => Err(BackendOpError::Failed(e)),
-    }
+        },
+    )
 }
 
 /// Convenience probe using the native process runner (CLI / tests).
@@ -151,13 +164,16 @@ pub fn run_list_backend_with(
     control: Option<&OperationControl>,
 ) -> Result<CommandOutput, BackendOpError> {
     let cmd = command::plan_drive_list(backend, tool_path);
-    match runner.run_command(&cmd.program, &cmd.args, control) {
-        Ok(CommandRunOutcome::Completed(out)) if out.success() => Ok(out),
-        Ok(CommandRunOutcome::Completed(out)) => Err(BackendOpError::Failed(out.combined())),
-        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
-        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
-        Err(e) => Err(BackendOpError::Failed(e)),
-    }
+    map_run_outcome(
+        runner.run_command(&cmd.program, &cmd.args, control),
+        |out| {
+            if out.success() {
+                Ok(out)
+            } else {
+                Err(BackendOpError::Failed(out.combined()))
+            }
+        },
+    )
 }
 
 pub fn execute_command(cmd: &Command) -> Result<(), String> {
@@ -168,13 +184,13 @@ pub fn execute_command_with(
     runner: &dyn ProcessRunner,
     cmd: &Command,
 ) -> Result<(), BackendOpError> {
-    match runner.run_command(&cmd.program, &cmd.args, None) {
-        Ok(CommandRunOutcome::Completed(out)) if out.success() => Ok(()),
-        Ok(CommandRunOutcome::Completed(out)) => Err(BackendOpError::Failed(out.combined())),
-        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
-        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
-        Err(e) => Err(BackendOpError::Failed(e)),
-    }
+    map_run_outcome(runner.run_command(&cmd.program, &cmd.args, None), |out| {
+        if out.success() {
+            Ok(())
+        } else {
+            Err(BackendOpError::Failed(out.combined()))
+        }
+    })
 }
 
 /// Run a planned command with per-line streaming via the process runner seam.
@@ -184,12 +200,10 @@ pub fn run_streaming_with(
     on_line: &dyn Fn(&str),
     control: Option<&OperationControl>,
 ) -> Result<CommandOutput, BackendOpError> {
-    match runner.run_command_streaming(&cmd.program, &cmd.args, on_line, control) {
-        Ok(CommandRunOutcome::Completed(out)) => Ok(out),
-        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
-        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
-        Err(e) => Err(BackendOpError::Failed(e)),
-    }
+    map_run_outcome(
+        runner.run_command_streaming(&cmd.program, &cmd.args, on_line, control),
+        Ok,
+    )
 }
 
 /// Extract a 0–100 progress value from a tool output line (MakeMKV PRGV, `NN%`, etc.).
@@ -370,6 +384,9 @@ fn plan_error_string(e: PlanError) -> String {
 fn detect_encrypted_write(safety: &DriveSafety, firmware_path: &str, recover: bool) -> bool {
     if recover {
         return false;
+    }
+    if safety.encrypted_firmware {
+        return true;
     }
     let firmware_file_encrypted = std::fs::metadata(firmware_path)
         .ok()
@@ -1121,6 +1138,75 @@ mod tests {
             args: vec![],
         };
         assert!(execute_command(&cmd).is_err());
+    }
+
+    fn test_safety(encrypted_firmware: bool) -> crate::drive::DriveSafety {
+        crate::drive::DriveSafety {
+            mt1959: true,
+            mt1939: false,
+            encrypted_firmware,
+            firmware_date_prefix: None,
+            mtk_mode: None,
+            libredrive: crate::drive::LibreDriveStatus::Unknown,
+            sdf_version: None,
+        }
+    }
+
+    #[test]
+    fn map_run_outcome_maps_terminal_outcomes() {
+        let cancelled = FakeRunner::cancelled();
+        let cmd = crate::command::Command {
+            program: "echo".into(),
+            args: vec![],
+        };
+        let outcome = cancelled.run_command(&cmd.program, &cmd.args, None);
+        assert!(matches!(
+            map_run_outcome(outcome, |_| Ok(())),
+            Err(BackendOpError::Cancelled)
+        ));
+
+        let force = FakeRunner::needs_force_kill();
+        let outcome = force.run_command(&cmd.program, &cmd.args, None);
+        assert!(matches!(
+            map_run_outcome(outcome, |_| Ok(())),
+            Err(BackendOpError::NeedsForceKill)
+        ));
+
+        let failed = FakeRunner::exit(3, "out", "err");
+        let outcome = failed.run_command(&cmd.program, &cmd.args, None);
+        match map_run_outcome(outcome, |out| {
+            assert!(!out.success());
+            Ok(out.combined())
+        }) {
+            Ok(combined) => assert!(combined.contains("out") || combined.contains("err")),
+            Err(e) => panic!("expected completed outcome, got {e}"),
+        }
+    }
+
+    #[test]
+    fn detect_encrypted_write_short_circuits_encrypted_drive() {
+        let safety = test_safety(true);
+        assert!(detect_encrypted_write(
+            &safety,
+            "/nonexistent/firmware_xyz.bin",
+            false
+        ));
+    }
+
+    #[test]
+    fn detect_encrypted_write_plain_drive_unreadable_file() {
+        let safety = test_safety(false);
+        assert!(!detect_encrypted_write(
+            &safety,
+            "/nonexistent/firmware_xyz.bin",
+            false
+        ));
+    }
+
+    #[test]
+    fn detect_encrypted_write_skips_recover() {
+        let safety = test_safety(true);
+        assert!(!detect_encrypted_write(&safety, "/any/path.bin", true));
     }
 
     #[test]
