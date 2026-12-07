@@ -23,6 +23,7 @@ pub fn load_firmware(state: &mut AppState, path: &str) {
     state.flash.firmware_file_encrypted = None;
     let oversized =
         std::fs::metadata(path).is_ok_and(|m| m.len() > firmware_db::MAX_FIRMWARE_BYTES);
+    let mut loaded_log_details = None;
     if oversized {
         state.log(&t_with_args(
             L10nKey::LogFirmwareTooLarge,
@@ -45,6 +46,8 @@ pub fn load_firmware(state: &mut AppState, path: &str) {
                     state.flash.firmware_data = None;
                 } else {
                     let resolved = firmware_db::identify(&data);
+                    loaded_log_details =
+                        Some((data.len(), resolved.identification.sha256[..16].to_string()));
                     state.flash.firmware_form_factor = resolved.form_factor;
                     state.flash.firmware_file_encrypted = resolved.encrypted;
                     state.flash.firmware_resolved = Some(resolved);
@@ -86,15 +89,11 @@ pub fn load_firmware(state: &mut AppState, path: &str) {
         .map(|path| (firmware_picker_label(path), path.clone()))
         .collect();
 
-    if let Some(data) = &state.flash.firmware_data {
+    if let Some((size, hash)) = loaded_log_details {
         state.log(&t_with_args(
             L10nKey::LogFirmwareLoaded,
             lang,
-            &[
-                ("path", path),
-                ("size", &data.len().to_string()),
-                ("hash", &firmware_db::sha256_hex(data)[..16]),
-            ],
+            &[("path", path), ("size", &size.to_string()), ("hash", &hash)],
         ));
     }
 }
