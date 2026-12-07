@@ -7,8 +7,8 @@ use super::parse::{cap_drive_list, MAX_OPTICAL_DRIVES};
 #[cfg(target_os = "macos")]
 use super::parse::{parse_drutil_list, parse_ioreg_optical_services, parse_vendor_product};
 use crate::command::Backend;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// Enumerate all optical drives on the system.
 pub fn enumerate_drives() -> Vec<Drive> {
@@ -235,20 +235,9 @@ fn enumerate_linux_sg() -> Vec<Drive> {
             continue;
         }
         let sys_path = format!("/sys/class/scsi_generic/{name}/device");
-        let vendor = read_sysfs_attr(&sys_path, "vendor").unwrap_or_default();
-        let model = read_sysfs_attr(&sys_path, "model").unwrap_or_default();
-        let rev = read_sysfs_attr(&sys_path, "rev").unwrap_or_default();
-        let device = format!("/dev/{name}");
-        if !std::path::Path::new(&device).exists() {
-            continue;
+        if let Some(drive) = read_linux_sysfs_drive(format!("/dev/{name}"), &sys_path) {
+            drives.push(drive);
         }
-        drives.push(Drive {
-            device,
-            vendor: vendor.trim().to_string(),
-            product: model.trim().to_string(),
-            revision: rev.trim().to_string(),
-            ..Default::default()
-        });
         if drives.len() >= MAX_OPTICAL_DRIVES {
             break;
         }
@@ -265,16 +254,11 @@ fn enumerate_linux_sr() -> Vec<Drive> {
             continue;
         }
         let sys_path = format!("/sys/block/{name}/device");
-        let vendor = read_sysfs_attr(&sys_path, "vendor").unwrap_or_default();
-        let model = read_sysfs_attr(&sys_path, "model").unwrap_or_default();
-        let rev = read_sysfs_attr(&sys_path, "rev").unwrap_or_default();
-        drives.push(Drive {
-            device,
-            vendor: vendor.trim().to_string(),
-            product: model.trim().to_string(),
-            revision: rev.trim().to_string(),
-            ..Default::default()
-        });
+        if let Some(drive) = read_linux_sysfs_drive(device, &sys_path) {
+            drives.push(drive);
+        } else {
+            continue;
+        }
         if drives.len() >= MAX_OPTICAL_DRIVES {
             break;
         }
@@ -310,6 +294,23 @@ fn enumerate_linux() -> Vec<Drive> {
         enumerate_linux_sg(),
         enumerate_linux_sr(),
     ))
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_sysfs_drive(device: String, sys_device_dir: &str) -> Option<Drive> {
+    if !std::path::Path::new(&device).exists() {
+        return None;
+    }
+    let vendor = read_sysfs_attr(sys_device_dir, "vendor").unwrap_or_default();
+    let model = read_sysfs_attr(sys_device_dir, "model").unwrap_or_default();
+    let rev = read_sysfs_attr(sys_device_dir, "rev").unwrap_or_default();
+    Some(Drive {
+        device,
+        vendor: vendor.trim().to_string(),
+        product: model.trim().to_string(),
+        revision: rev.trim().to_string(),
+        ..Default::default()
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -388,7 +389,7 @@ fn find_for_backend(backend: Backend) -> Option<String> {
         Backend::MakeMkvCon => &["makemkvcon64", "makemkvcon"],
     };
     for name in names {
-        if let Ok(path) = which(name) {
+        if let Some(path) = find_in_path(name) {
             return Some(path);
         }
     }
@@ -480,23 +481,63 @@ pub fn find_sdf_bin() -> String {
     String::new()
 }
 
-pub(crate) fn which(name: &str) -> Result<String, String> {
-    let output = std::process::Command::new(if cfg!(target_os = "windows") {
-        "where"
-    } else {
-        "which"
-    })
-    .arg(name)
-    .output()
-    .map_err(|e| e.to_string())?;
+pub(crate) fn find_in_path(name: &str) -> Option<String> {
+    let path_env = std::env::var_os("PATH")?;
+    find_in_path_with(name, &path_env)
+}
 
-    if output.status.success() {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !path.is_empty() {
-            return Ok(path);
+fn find_in_path_with(name: &str, path_env: &OsStr) -> Option<String> {
+    if name.is_empty() || Path::new(name).is_absolute() {
+        return None;
+    }
+    for dir in std::env::split_paths(path_env) {
+        if let Some(candidate) = find_in_dir(&dir, name) {
+            return candidate.into_os_string().into_string().ok();
         }
     }
-    Err(format!("{name} not found"))
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    if is_executable_file(&candidate) {
+        return Some(candidate);
+    }
+    if Path::new(name).extension().is_some() {
+        return None;
+    }
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    extensions
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| dir.join(format!("{name}{ext}")))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn find_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    is_executable_file(&candidate).then_some(candidate)
+}
+
+#[cfg(target_os = "windows")]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(target_family = "unix")]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.is_file()
+        && std::fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+}
+
+#[cfg(not(any(target_os = "windows", target_family = "unix")))]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
 }
 
 #[cfg(test)]
@@ -537,15 +578,65 @@ mod tests {
     }
 
     #[test]
-    fn which_returns_error_for_nonexistent() {
-        let result = which("definitely_not_a_real_command_12345");
-        assert!(result.is_err());
+    fn find_in_path_returns_none_for_nonexistent() {
+        assert!(find_in_path("definitely_not_a_real_command_12345").is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn find_in_path_with_requires_executable_bit() {
+        let root =
+            std::env::temp_dir().join(format!("sdf-flash-gui-path-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = root.join("probe-tool");
+        std::fs::write(&executable, "#!/bin/sh\n").unwrap();
+        let path_env = root.as_os_str();
+        assert!(find_in_path_with("probe-tool", path_env).is_none());
+        std::fs::set_permissions(
+            &executable,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        assert_eq!(
+            find_in_path_with("probe-tool", path_env).as_deref(),
+            Some(executable.to_str().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn which_finds_echo() {
-        let result = which("echo");
-        assert!(result.is_ok());
-        assert!(result.unwrap().contains("echo"));
+    fn find_in_path_with_uses_split_paths_order() {
+        let root = std::env::temp_dir().join(format!(
+            "sdf-flash-gui-path-order-test-{}",
+            std::process::id()
+        ));
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        for dir in [&first, &second] {
+            let executable = dir.join("ordered-tool");
+            std::fs::write(&executable, "#!/bin/sh\n").unwrap();
+            #[cfg(not(target_os = "windows"))]
+            std::fs::set_permissions(
+                executable,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let separator = if cfg!(target_os = "windows") {
+            ";"
+        } else {
+            ":"
+        };
+        let path_env = std::ffi::OsString::from(format!(
+            "{}{}{}",
+            first.display(),
+            separator,
+            second.display()
+        ));
+        let found = find_in_path_with("ordered-tool", &path_env).unwrap();
+        assert!(found.starts_with(first.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(root);
     }
 }
