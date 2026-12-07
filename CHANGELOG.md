@@ -28,6 +28,11 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 
 - Drop the pre-push gate from the contributing notes (#97)
 
+### ⚡ Performance
+
+- Optimize firmware identification and binary scanning (#120)
+- **gui:** Cache log lines and split main panel (#123)
+
 ### ⚙️ Miscellaneous Tasks
 
 - **changelog:** Sync CHANGELOG.md (#83)
@@ -49,6 +54,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - Align repo with engineering standards (#112)
 - **changelog:** Sync CHANGELOG.md (#113)
 - **updates:** Sync minisign public key with BWS signing key (#118)
+- **changelog:** Sync CHANGELOG.md (#117)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
