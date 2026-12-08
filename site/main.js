@@ -95,20 +95,15 @@ function wireCopy() {
 }
 
 const boot = document.querySelector("[data-boot]");
-const bootLog = document.querySelector("[data-boot-log]");
+const bootStatus = document.querySelector("[data-boot-status]");
 const bootMeter = document.querySelector("[data-boot-meter]");
 const bootButton = document.querySelector("[data-boot-start]");
 let booted = false;
 
-function log(text, cls) {
-  const line = document.createElement("span");
-  if (cls) line.className = cls;
-  line.textContent = `\n${text}`;
-  bootLog.appendChild(line);
-  return line;
+function status(text, isError = false) {
+  bootStatus.textContent = text;
+  bootStatus.classList.toggle("err", isError);
 }
-
-const mb = (n) => (n / 1048576).toFixed(1);
 
 async function fetchWithProgress(url, onProgress) {
   const res = await fetch(url);
@@ -149,30 +144,27 @@ async function bootDemo() {
   boot.classList.add("running");
 
   if (!hasWebGl()) {
-    log("error: WebGL is unavailable in this browser", "err");
-    log("the desktop app looks exactly like this, minus the error", "err");
+    status("This browser can't show the demo because WebGL is turned off or not supported.", true);
     return;
   }
 
   let started = false;
   try {
-    const fetching = log("  fetching sdf_flash_gui_bg.wasm");
+    status("Loading demo…");
     const bytes = await fetchWithProgress("demo/sdf_flash_gui_bg.wasm", (got, total) => {
-      fetching.textContent = `\n  fetching sdf_flash_gui_bg.wasm  ${mb(got)} MB`;
       bootMeter.style.width = `${Math.min(100, (got / total) * 100)}%`;
     });
-    log("  instantiating egui + glow renderer");
     const wasm = await import("./demo/sdf_flash_gui.js");
     await wasm.default({ module_or_path: bytes });
-    log("  probing /dev/sr0 via simulated sdftool", "ok");
     started = true;
     await wasm.start("app");
     requestAnimationFrame(() => boot.classList.add("gone"));
   } catch (err) {
     console.error(err);
-    log(`error: ${err?.message || err}`, "err");
-    if (!started) {
-      log("  press Boot demo to retry");
+    if (started) {
+      status("The demo stopped with an error. Reload the page to try again.", true);
+    } else {
+      status("The demo couldn't load. Press Load demo to try again.", true);
       bootMeter.style.width = "0%";
       boot.classList.remove("running");
       booted = false;
@@ -184,7 +176,7 @@ function wireDemo() {
   bootButton.addEventListener("click", bootDemo);
   const saveData = navigator.connection?.saveData;
   if (saveData || !("IntersectionObserver" in window)) {
-    log("  press Boot demo to load the WebAssembly build");
+    status("Press Load demo to start the demo.");
     return;
   }
   const observer = new IntersectionObserver(
