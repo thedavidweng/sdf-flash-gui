@@ -23,6 +23,10 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump the github-actions group with 4 updates (#111)
 - **deps:** Bump sha2 from 0.11.1 to 0.11.3 (#114)
 - **deps:** Bump the github-actions group with 3 updates (#115)
+- **deps:** Bump serde_json from 1.0.154 to 1.0.157 (#125)
+- **deps:** Bump libc from 0.2.190 to 0.2.191 (#126)
+- **deps:** Bump the github-actions group with 3 updates (#127)
+- **deps:** Bump dtolnay/rust-toolchain from 683b588c487a69d01f6c6ddf40f036ff682cc2c8 to d915a31d3cb64096b97269d1c7dd6373c82e7d31
 
 ### 📚 Documentation
 
@@ -55,6 +59,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md (#113)
 - **updates:** Sync minisign public key with BWS signing key (#118)
 - **changelog:** Sync CHANGELOG.md (#117)
+- **changelog:** Sync CHANGELOG.md (#122)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
