@@ -88,9 +88,9 @@ pub(crate) fn combo_label_text(ui: &egui::Ui, text: &str) -> egui::RichText {
     egui::RichText::new(text).size(body_text_size(ui))
 }
 
-pub(crate) fn section_heading(ui: &mut egui::Ui, glyph: &'static str, text: &str) {
+pub(crate) fn section_heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(GAP_SMALL);
-    ui.heading(icon_rich(ui, glyph, text, egui::TextStyle::Heading));
+    ui.heading(text);
     ui.separator();
     ui.add_space(GAP_TINY);
 }
@@ -482,7 +482,6 @@ mod tests {
         let html = std::fs::read_to_string(&credits_path).expect("Failed to read Credits.html");
 
         let desc = t(L10nKey::AboutDescription, Language::English);
-        let built_with = t(L10nKey::AboutBuiltWith, Language::English);
         let ack_title = t(L10nKey::AboutAcknowledgementsTitle, Language::English);
         let clean_title = ack_title.trim_end_matches(':');
         let mkv_text = t(L10nKey::AboutBackendAckText, Language::English);
@@ -494,9 +493,8 @@ mod tests {
             desc
         );
         assert!(
-            html.contains(built_with),
-            "Credits.html is missing built_with: {}",
-            built_with
+            !html.contains("Built with"),
+            "Credits.html should not describe the tech stack"
         );
         assert!(
             html.contains(clean_title),
