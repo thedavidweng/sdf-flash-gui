@@ -12,6 +12,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 
 - Improve website accessibility and performance (#98)
 - **deps:** Bump url to 2.5.9 for RUSTSEC-2026-0592 (#109)
+- **ui:** Drop decorative icons, idle READY bar and stack talk (#124)
 
 ### 💼 Other
 
@@ -60,6 +61,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **updates:** Sync minisign public key with BWS signing key (#118)
 - **changelog:** Sync CHANGELOG.md (#117)
 - **changelog:** Sync CHANGELOG.md (#122)
+- **changelog:** Sync CHANGELOG.md
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
