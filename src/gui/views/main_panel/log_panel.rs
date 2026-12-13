@@ -18,11 +18,7 @@ pub(super) fn show_status_controls(
     worker_tx: &mpsc::Sender<WorkerMsg>,
     runner: &std::sync::Arc<dyn process::ProcessRunner>,
 ) {
-    section_heading(
-        ui,
-        icon::PULSE,
-        t(L10nKey::SectionStatus, state.chrome.resolved_lang),
-    );
+    section_heading(ui, t(L10nKey::SectionStatus, state.chrome.resolved_lang));
     ui.add_space(GAP_TINY);
     if state.runtime.busy {
         if matches!(
@@ -46,12 +42,6 @@ pub(super) fn show_status_controls(
                     .text(status),
             );
         }
-    } else {
-        ui.add(
-            egui::ProgressBar::new(0.0)
-                .fill(egui::Color32::TRANSPARENT)
-                .text(t(L10nKey::StatusReadyText, state.chrome.resolved_lang)),
-        );
     }
 
     ui.add_space(GAP_SMALL);

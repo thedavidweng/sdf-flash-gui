@@ -11,7 +11,6 @@ use crate::gui::{button_text_size, combo_label_text, section_heading, GAP_TINY};
 pub(super) fn show_drive_section(ui: &mut egui::Ui, state: &mut AppState) {
     section_heading(
         ui,
-        icon::HARD_DRIVE,
         t(L10nKey::TitleDriveProperties, state.chrome.resolved_lang),
     );
     ui.add_space(GAP_TINY);

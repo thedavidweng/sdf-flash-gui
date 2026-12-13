@@ -16,11 +16,7 @@ pub(super) fn show_operation_section(
     state: &mut AppState,
     dialog: &impl FileDialog,
 ) {
-    section_heading(
-        ui,
-        icon::DISC,
-        t(L10nKey::SectionOperation, state.chrome.resolved_lang),
-    );
+    section_heading(ui, t(L10nKey::SectionOperation, state.chrome.resolved_lang));
     let prev = state.operation_mode;
     let lang = state.chrome.resolved_lang;
     let mode_label = |ui: &egui::Ui, mode: OperationMode| {
@@ -91,12 +87,7 @@ pub(super) fn show_operation_section(
 fn show_firmware_selector(ui: &mut egui::Ui, state: &mut AppState, dialog: &impl FileDialog) {
     let firmware_img_text = t(L10nKey::SectionFirmwareImage, state.chrome.resolved_lang);
 
-    ui.label(icon_rich(
-        ui,
-        icon::FLOPPY_DISK,
-        &format!("{firmware_img_text}:"),
-        egui::TextStyle::Body,
-    ));
+    ui.label(format!("{firmware_img_text}:"));
     let path_before = state.flash.firmware_path.clone();
     let filter = t(L10nKey::DialogFilterFirmware, state.chrome.resolved_lang);
     let files_enabled = ops::system_access(state);

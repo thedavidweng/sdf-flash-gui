@@ -24,7 +24,6 @@ pub fn show_about_window(ctx: &egui::Context, state: &mut AppState) {
                     ui.heading(t(L10nKey::LabelAppName, state.chrome.resolved_lang));
                     ui.add_space(GAP_SMALL);
                     ui.label(t(L10nKey::AboutDescription, state.chrome.resolved_lang));
-                    ui.label(t(L10nKey::AboutBuiltWith, state.chrome.resolved_lang));
                 });
                 ui.separator();
                 ui.group(|ui| {

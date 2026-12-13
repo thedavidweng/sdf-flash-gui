@@ -87,11 +87,9 @@
         </dl>
 
         <p class="demo-note" id="demo-note">
-          <strong>The app window is live, not a screenshot.</strong> It is the
-          desktop app's own egui UI, compiled to WebAssembly and wired to a
-          simulated <code>sdftool</code> with three drives. Switch drives, modes,
-          theme, and language. Anything that would touch real hardware or files
-          stays disabled.
+          <strong>This is the real app running in your browser</strong> on three
+          simulated drives. Switch drives, modes, theme, and language. Anything
+          that touches hardware or files is disabled.
         </p>
       </div>
 
@@ -100,14 +98,14 @@
           <div class="titlebar">
             <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="title">SDF Flash GUI</span>
-            <span class="badge">wasm32 · simulated drives</span>
+            <span class="badge">Demo</span>
           </div>
           <div class="stage">
             <canvas id="app" aria-label="Interactive SDF Flash GUI demo"></canvas>
             <div class="boot" data-boot>
-              <pre class="boot-log" data-boot-log aria-live="polite"><span class="p">$</span> sdf-flash-gui --target wasm32-unknown-unknown</pre>
+              <p class="boot-status" data-boot-status aria-live="polite"></p>
               <div class="meter" aria-hidden="true"><span data-boot-meter></span></div>
-              <button type="button" class="btn ghost small" data-boot-start>Boot demo</button>
+              <button type="button" class="btn ghost small" data-boot-start>Load demo</button>
             </div>
           </div>
         </div>
@@ -117,33 +115,27 @@
     <section class="section wrap" id="gates" aria-labelledby="gates-title">
       <header class="section-head">
         <h2 id="gates-title">Five gates between you and a bricked drive.</h2>
-        <p>Start stays disabled until every rule passes. Each rule is decided in
-          tested core code, not in the UI, and the tooltip tells you which one is
-          still failing.</p>
+        <p>Start stays disabled until every check passes, and its tooltip names
+          the one still failing.</p>
       </header>
       <ol class="gates">
         <li>
-          <span class="gate-id">probe</span>
           <h3>Platform check</h3>
           <p><code>sdftool --info</code> must report an MT1959 controller. MT1939 drives are refused outright.</p>
         </li>
         <li>
-          <span class="gate-id">form</span>
           <h3>Form factor</h3>
           <p>Slim firmware on a desktop drive, or the reverse, needs an explicit cross-flash acknowledgement.</p>
         </li>
         <li>
-          <span class="gate-id">id</span>
           <h3>Firmware identity</h3>
           <p>Images are identified by SHA-256 and content scan, never by filename. Downgrades and model mismatches are flagged.</p>
         </li>
         <li>
-          <span class="gate-id">mode</span>
           <h3>Flash mode</h3>
           <p>Encrypted and boot-loader rawflash are mutually exclusive. Encryption is chosen from the drive and image dates.</p>
         </li>
         <li class="last">
-          <span class="gate-id">confirm</span>
           <h3>Typed confirmation</h3>
           <p>Type <code>FLASH /dev/sr0</code> exactly. Dry-run mode prints the full plan without writing a byte.</p>
         </li>
@@ -157,15 +149,15 @@
           every desktop, plus the checks it never had.</p>
       </header>
       <div class="spec">
-        <div class="row"><span class="k">drive probe</span><span class="v">Vendor, model, revision, serial, firmware date, MT1959 / MT1939, encryption, LibreDrive status, SDF.bin version.</span><span class="s">--info</span></div>
-        <div class="row"><span class="k">dump</span><span class="v">Read the current firmware to a folder before you change anything.</span><span class="s">read</span></div>
-        <div class="row"><span class="k">flash</span><span class="v">Write firmware with live progress and a failure dialog that tells you exactly what to do next.</span><span class="s">rawflash</span></div>
-        <div class="row"><span class="k">recover</span><span class="v">Revive a drive flashed with the wrong image using its 16-byte boot token, typed in or extracted from the wrong dump.</span><span class="s">recover</span></div>
-        <div class="row"><span class="k">firmware db</span><span class="v">Known-hash table plus binary scan for PCB type and embedded model.</span><span class="s">sha-256</span></div>
-        <div class="row"><span class="k">sdf0 parser</span><span class="v">Inspect <code>sdf.bin</code> and firmware containers: vendor, model, version, flags.</span><span class="s">sdf-info</span></div>
-        <div class="row"><span class="k">enumeration</span><span class="v">Finds drives through IOKit, sysfs, and drive letters, then refines with the backend list.</span><span class="s">-l</span></div>
-        <div class="row"><span class="k">backends</span><span class="v">Auto-detects <code>sdftool</code> or <code>makemkvcon</code> on PATH and common install paths.</span><span class="s">makemkv</span></div>
-        <div class="row"><span class="k">no shell</span><span class="v">Every backend call is an argv plan. No shell strings, no injection surface.</span><span class="s">argv</span></div>
+        <div class="row"><span class="k">drive probe</span><span class="v">Vendor, model, revision, serial, firmware date, MT1959 / MT1939, encryption, LibreDrive status, SDF.bin version.</span></div>
+        <div class="row"><span class="k">dump</span><span class="v">Read the current firmware to a folder before you change anything.</span></div>
+        <div class="row"><span class="k">flash</span><span class="v">Write firmware with live progress and a failure dialog that tells you exactly what to do next.</span></div>
+        <div class="row"><span class="k">recover</span><span class="v">Revive a drive flashed with the wrong image using its 16-byte boot token, typed in or extracted from the wrong dump.</span></div>
+        <div class="row"><span class="k">firmware db</span><span class="v">Known-hash table plus binary scan for PCB type and embedded model.</span></div>
+        <div class="row"><span class="k">sdf0 parser</span><span class="v">Inspect <code>sdf.bin</code> and firmware containers: vendor, model, version, flags.</span></div>
+        <div class="row"><span class="k">enumeration</span><span class="v">Finds drives through IOKit, sysfs, and drive letters, then refines with the backend list.</span></div>
+        <div class="row"><span class="k">backends</span><span class="v">Auto-detects <code>sdftool</code> or <code>makemkvcon</code> on PATH and common install paths.</span></div>
+        <div class="row"><span class="k">no shell</span><span class="v">Every backend call is an argv plan. No shell strings, no injection surface.</span></div>
       </div>
     </section>
 

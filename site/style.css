@@ -201,13 +201,9 @@ h1 {
   transition: opacity 200ms ease;
 }
 .boot.gone { opacity: 0; pointer-events: none; }
-.boot-log {
-  margin: 0; min-height: 9em;
-  font: 12.5px/1.75 var(--mono); color: var(--muted); white-space: pre-wrap;
-}
-.boot-log .p, .term .p { color: var(--dim); }
-.boot-log .ok { color: var(--ok); }
-.boot-log .err { color: var(--danger); }
+.boot-status { margin: 0; font-size: 14px; color: var(--muted); }
+.boot-status.err { color: var(--danger); }
+.term .p { color: var(--dim); }
 .meter { height: 4px; background: var(--bg-sunk); border-radius: 2px; overflow: hidden; }
 .meter span { display: block; height: 100%; width: 0; background: var(--select); transition: width 120ms linear; }
 .boot .btn { align-self: flex-start; }
@@ -232,15 +228,12 @@ h1 {
 .gates {
   list-style: none; margin: 0; padding: 0;
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
-  counter-reset: gate;
 }
 .gates li {
-  padding: 16px 16px 18px; counter-increment: gate;
+  padding: 16px 16px 18px;
   background: var(--bg-raise); border: 1px solid var(--line); border-radius: 6px;
 }
-.gate-id { display: block; font: 12px var(--mono); color: var(--dim); }
-.gate-id::before { content: counter(gate) ". "; }
-.gates h3 { margin: 8px 0 6px; font: 500 15px var(--sans); }
+.gates h3 { margin: 0 0 6px; font: 500 15px var(--sans); }
 .gates p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
 .gates code { white-space: normal; }
 
@@ -248,12 +241,11 @@ h1 {
 
 .spec { border-top: 1px solid var(--line-strong); }
 .spec .row {
-  display: grid; grid-template-columns: 170px minmax(0, 1fr) 110px; gap: 24px; align-items: baseline;
+  display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 24px; align-items: baseline;
   padding: 12px 0; border-bottom: 1px solid var(--line);
 }
 .spec .k { font-size: 14px; color: var(--text); }
 .spec .v { color: var(--muted); font-size: 14.5px; }
-.spec .s { justify-self: end; font: 12px var(--mono); color: var(--dim); }
 
 /* cli */
 
@@ -326,7 +318,6 @@ h1 {
   nav a:not(.gh) { display: none; }
   .section { padding: 56px 0; }
   .spec .row { grid-template-columns: 1fr; gap: 2px; }
-  .spec .s { display: none; }
   .installs { grid-template-columns: 1fr; }
   .stage { height: 680px; }
   .badge { display: none; }

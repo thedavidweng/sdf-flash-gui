@@ -94,7 +94,7 @@ pub fn show_quit_confirmation_dialog(ctx: &egui::Context, state: &mut AppState) 
         ui.horizontal(|ui| {
             ui.add_space(40.0);
             if ui
-                .add(icon_button(ui, icon::X, t(L10nKey::BtnNoCancel, lang)))
+                .add(egui::Button::new(t(L10nKey::BtnNoCancel, lang)))
                 .clicked()
             {
                 state.chrome.show_quit_confirmation = false;
@@ -125,7 +125,7 @@ pub fn show_stop_confirmation_dialog(ctx: &egui::Context, state: &mut AppState) 
         ui.horizontal(|ui| {
             ui.add_space(40.0);
             if ui
-                .add(icon_button(ui, icon::X, t(L10nKey::BtnStopNo, lang)))
+                .add(egui::Button::new(t(L10nKey::BtnStopNo, lang)))
                 .clicked()
             {
                 state.runtime.stop_dialog = StopDialog::None;
@@ -198,7 +198,7 @@ pub fn show_force_kill_dialog(ctx: &egui::Context, state: &mut AppState) {
             ui.horizontal(|ui| {
                 ui.add_space(40.0);
                 if ui
-                    .add(icon_button(ui, icon::X, t(L10nKey::BtnForceKillNo, lang)))
+                    .add(egui::Button::new(t(L10nKey::BtnForceKillNo, lang)))
                     .clicked()
                 {
                     ops::decline_force_kill(state);
