@@ -32,7 +32,7 @@ pub(super) fn show_status_controls(
             );
             ui.add_space(GAP_TINY);
         }
-        let status = format!("{}…", state.runtime.status_message.trim_end_matches('…'));
+        let status = state.runtime.status_widget_text();
         if state.runtime.progress_indeterminate && state.runtime.progress <= 0.0 {
             ui.add(egui::ProgressBar::new(0.0).animate(true).text(status));
         } else {
@@ -63,9 +63,15 @@ pub(super) fn show_status_controls(
                 let start_enabled = ops::can_start(state);
                 let start_label = t(L10nKey::BtnStart, state.chrome.resolved_lang);
                 let start_text = t(L10nKey::TooltipStartEnabled, state.chrome.resolved_lang);
-                let start_hint = shortcut_hint(start_text, "Enter / ⌘Enter", "Enter / Ctrl+Enter");
+                let start_hint = shortcut_hint(
+                    state,
+                    start_text,
+                    "Enter / ⌘Enter",
+                    "Enter / Ctrl+Enter",
+                    None,
+                );
                 let hover = if !start_enabled {
-                    ops::start_disabled_reason(state)
+                    egui::WidgetText::from(ops::start_disabled_reason(state))
                 } else {
                     start_hint
                 };
@@ -73,9 +79,9 @@ pub(super) fn show_status_controls(
                 ui.add_enabled_ui(start_enabled, |ui| {
                     let resp = ui.add(icon_button(ui, icon::PLAY, start_label));
                     let resp = if start_enabled {
-                        resp.on_hover_text(&hover)
+                        resp.on_hover_text(hover.clone())
                     } else {
-                        resp.on_disabled_hover_text(&hover)
+                        resp.on_disabled_hover_text(hover)
                     };
                     resp.widget_info(|| {
                         egui::WidgetInfo::labeled(

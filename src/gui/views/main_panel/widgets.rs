@@ -70,11 +70,25 @@ pub(super) fn show_confirmation_input(ui: &mut egui::Ui, state: &mut AppState, r
     );
 }
 
-pub(super) fn shortcut_hint(base: &str, mac: &str, other: &str) -> String {
-    let combo = if cfg!(target_os = "macos") {
-        mac
-    } else {
-        other
-    };
-    format!("{base} ({combo})")
+pub(super) fn shortcut_hint(
+    state: &mut AppState,
+    base: &str,
+    mac: &str,
+    other: &str,
+    extra: Option<&str>,
+) -> egui::WidgetText {
+    state.chrome.shortcut_hints.get(base, mac, other, extra)
+}
+
+pub(super) fn tooltip_button(
+    ui: &mut egui::Ui,
+    button: egui::Button<'static>,
+    enabled: bool,
+    label: &'static str,
+    hint: egui::WidgetText,
+) -> egui::Response {
+    let resp = ui.add_enabled(enabled, button);
+    let resp_enabled = resp.enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp_enabled, label));
+    resp.on_hover_text(hint)
 }
