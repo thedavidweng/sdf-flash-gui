@@ -26,18 +26,23 @@ impl Drive {
     /// Stable fingerprint for re-selection after bus re-enumeration
     /// (flash/reset may change `/dev/sgN` or IOKit path — MakeMKV § firmware protocol).
     pub fn identity_key(&self) -> String {
-        format!(
-            "{}|{}|{}",
-            self.vendor.trim(),
-            self.product.trim(),
-            self.revision.trim()
-        )
+        let vendor = self.vendor.trim();
+        let product = self.product.trim();
+        let revision = self.revision.trim();
+        let mut key = String::with_capacity(vendor.len() + product.len() + revision.len() + 2);
+        key.push_str(vendor);
+        key.push('|');
+        key.push_str(product);
+        key.push('|');
+        key.push_str(revision);
+        key
     }
 
     /// MakeMKV `BuildDriveId` style (`scsihlp.cpp:403`):  
     /// `Vendor_Product_Revision` with spaces → `_`, non-printable skipped.
     pub fn build_drive_id(&self) -> String {
-        let mut s = String::new();
+        let mut s =
+            String::with_capacity(self.vendor.len() + self.product.len() + self.revision.len() + 2);
         append_makemkv_id_field(&mut s, &self.vendor);
         s.push('_');
         append_makemkv_id_field(&mut s, &self.product);
@@ -57,17 +62,27 @@ impl Drive {
 /// `211904231648` → `2119-04-23 16:48`; `21190423` → `2119-04-23`.
 pub fn format_firmware_date_raw(raw: &str) -> String {
     let raw = raw.trim();
-    if raw.len() >= 12 && raw.as_bytes().iter().all(u8::is_ascii_digit) {
-        format!(
-            "{}-{}-{} {}:{}",
-            &raw[0..4],
-            &raw[4..6],
-            &raw[6..8],
-            &raw[8..10],
-            &raw[10..12]
-        )
-    } else if raw.len() >= 8 && raw.as_bytes().iter().all(u8::is_ascii_digit) {
-        format!("{}-{}-{}", &raw[0..4], &raw[4..6], &raw[6..8])
+    let digits = raw.as_bytes();
+    if raw.len() >= 12 && digits.iter().all(u8::is_ascii_digit) {
+        let mut out = String::with_capacity(16);
+        out.push_str(&raw[0..4]);
+        out.push('-');
+        out.push_str(&raw[4..6]);
+        out.push('-');
+        out.push_str(&raw[6..8]);
+        out.push(' ');
+        out.push_str(&raw[8..10]);
+        out.push(':');
+        out.push_str(&raw[10..12]);
+        out
+    } else if raw.len() >= 8 && digits.iter().all(u8::is_ascii_digit) {
+        let mut out = String::with_capacity(10);
+        out.push_str(&raw[0..4]);
+        out.push('-');
+        out.push_str(&raw[4..6]);
+        out.push('-');
+        out.push_str(&raw[6..8]);
+        out
     } else {
         raw.to_string()
     }
@@ -289,16 +304,16 @@ pub fn parse_underscore_identity_full(ident: &str) -> UnderscoreIdentity {
                 let mut rest = &parts[rev_idx + 1..];
                 if let Some(first) = rest.first() {
                     if looks_like_firmware_date_token(first) {
-                        firmware_date = first.to_string();
+                        firmware_date = (*first).to_string();
                         rest = &rest[1..];
                     }
                 }
                 if !rest.is_empty() {
-                    serial = rest.join("_");
+                    serial = join_with(rest, "_");
                 }
                 return UnderscoreIdentity {
                     vendor,
-                    product: parts[1..rev_idx].join(" "),
+                    product: join_with(&parts[1..rev_idx], " "),
                     revision: cand.to_string(),
                     firmware_date,
                     serial,
@@ -308,9 +323,21 @@ pub fn parse_underscore_identity_full(ident: &str) -> UnderscoreIdentity {
     }
     UnderscoreIdentity {
         vendor,
-        product: parts[1..].join(" "),
+        product: join_with(&parts[1..], " "),
         ..Default::default()
     }
+}
+
+fn join_with(parts: &[&str], sep: &str) -> String {
+    let len = parts.iter().map(|p| p.len() + sep.len()).sum::<usize>();
+    let mut out = String::with_capacity(len);
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push_str(sep);
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// Parse vendor / product / revision from whitespace-separated identity fields
@@ -450,127 +477,10 @@ pub fn parse_drive_list(output: &str) -> Vec<Drive> {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-mod mac_parsers {
-    use super::{Drive, MAX_OPTICAL_DRIVES};
-
-    /// Extract `"Key"="Value"` pairs from an IORegistry property dump block.
-    fn ioreg_quoted_value(block: &str, key: &str) -> Option<String> {
-        let needle = format!("\"{key}\"=");
-        let idx = block.find(&needle)?;
-        let rest = &block[idx + needle.len()..];
-        let rest = rest.trim_start();
-        if !rest.starts_with('"') {
-            return None;
-        }
-        let end = rest[1..].find('"')?;
-        Some(rest[1..1 + end].to_string())
-    }
-
-    /// Parse `ioreg -r -c <Class> -l` for Device Characteristics (Vendor/Product/Rev).
-    ///
-    /// MakeMKV/sdftool open these services via IOSCSITaskDeviceInterface; the true
-    /// `/IOBDServices/<hash>` path is supplied by backend `-l`. OS enum uses
-    /// BuildDriveId as a stable selectable id (works with `sdftool -d`).
-    pub(crate) fn parse_ioreg_optical_services(output: &str, service_class: &str) -> Vec<Drive> {
-        let mut drives = Vec::new();
-        for chunk in output.split("Device Characteristics") {
-            if chunk.len() == output.len() {
-                continue;
-            }
-            let region = chunk.get(..500).unwrap_or(chunk);
-            let vendor = ioreg_quoted_value(region, "Vendor Name").unwrap_or_default();
-            let product = ioreg_quoted_value(region, "Product Name").unwrap_or_default();
-            let revision = ioreg_quoted_value(region, "Product Revision Level").unwrap_or_default();
-            if vendor.is_empty() && product.is_empty() {
-                continue;
-            }
-            let mut drive = Drive {
-                device: String::new(),
-                vendor,
-                product,
-                revision,
-                ..Default::default()
-            };
-            drive.device = format!("/{service_class}/{}", drive.build_drive_id());
-            drives.push(drive);
-            if drives.len() >= MAX_OPTICAL_DRIVES {
-                break;
-            }
-        }
-        drives
-    }
-
-    /// Parse `drutil list` stdout into drives.
-    ///
-    /// Example:
-    /// ```text
-    ///    Vendor   Product           Rev   Bus       SupportLevel
-    /// 1  HL-DT-ST BD-RE BU50N       GE03  USB       Unsupported
-    /// ```
-    ///
-    /// Device paths from drutil are 1-based indices (not MakeMKV `/IOBDServices/…`
-    /// paths). Prefer backend `-l` when a tool is configured so flash/probe get
-    /// the path sdftool actually accepts.
-    pub(crate) fn parse_drutil_list(output: &str) -> Vec<Drive> {
-        let mut drives = Vec::new();
-        for line in output.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if trimmed.starts_with("Vendor") {
-                continue;
-            }
-            let mut parts = trimmed.split_whitespace();
-            let index = parts.next().unwrap_or("");
-            if index.is_empty() || !index.chars().all(|c| c.is_ascii_digit()) {
-                continue;
-            }
-            let Some(vendor) = parts.next() else {
-                continue;
-            };
-            let rest: Vec<&str> = parts.collect();
-            let bus_idx = rest.iter().position(|t| {
-                matches!(
-                    *t,
-                    "USB" | "ATAPI" | "FireWire" | "SCSI" | "SATA" | "Thunderbolt"
-                )
-            });
-            let Some(bus_i) = bus_idx else {
-                continue;
-            };
-            if bus_i == 0 {
-                continue;
-            }
-            let rev_i = bus_i - 1;
-            let product = rest[..rev_i].join(" ");
-            let revision = rest[rev_i].to_string();
-            if product.is_empty() {
-                continue;
-            }
-            drives.push(Drive {
-                device: format!("drutil:{index}"),
-                vendor: vendor.to_string(),
-                product,
-                revision,
-                ..Default::default()
-            });
-        }
-        drives
-    }
-
-    pub(crate) fn parse_vendor_product(name: &str) -> (String, String) {
-        match name.split_once('_').or_else(|| name.split_once(' ')) {
-            Some((v, p)) => (v.to_string(), p.to_string()),
-            None => (String::new(), name.to_string()),
-        }
-    }
-}
+mod macos;
 
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) use mac_parsers::{
-    parse_drutil_list, parse_ioreg_optical_services, parse_vendor_product,
-};
+pub(crate) use macos::{parse_drutil_list, parse_ioreg_optical_services, parse_vendor_product};
 
 #[cfg(test)]
 mod tests {
