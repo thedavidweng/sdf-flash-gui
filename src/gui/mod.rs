@@ -23,6 +23,8 @@ pub(crate) use theme::{
     button_text_size, combo_label_text, icon_button, icon_rich, section_heading,
     toolbar_icon_button, GAP_MEDIUM, GAP_SMALL, GAP_TINY,
 };
+#[doc(hidden)]
+pub use workers::{drain_worker_messages, StreamEvent, WorkerMsg};
 
 #[cfg(not(target_arch = "wasm32"))]
 const WINDOW_WIDTH: f32 = 480.0;

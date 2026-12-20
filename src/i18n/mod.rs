@@ -392,12 +392,56 @@ pub fn t(key: L10nKey, lang: Language) -> &'static str {
     }
 }
 
-pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
-    let mut text = t(key, lang).to_string();
-    for (k, v) in args {
-        text = text.replace(&format!("{{{k}}}"), v);
+fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
+    const WORD_BYTES: usize = size_of::<usize>();
+    let ones = usize::MAX / 255;
+    let high_bits = ones * 0x80;
+    let repeated = ones * usize::from(needle);
+    let mut offset = 0;
+    let (chunks, remainder) = haystack.as_chunks::<WORD_BYTES>();
+    for chunk in chunks {
+        let word = usize::from_ne_bytes(*chunk);
+        let zeroed = word ^ repeated;
+        if zeroed.wrapping_sub(ones) & !zeroed & high_bits != 0 {
+            if let Some(index) = chunk.iter().position(|byte| *byte == needle) {
+                return Some(offset + index);
+            }
+        }
+        offset += WORD_BYTES;
     }
+    remainder
+        .iter()
+        .position(|byte| *byte == needle)
+        .map(|index| offset + index)
+}
+
+fn interpolate_template(template: &str, args: &[(&str, &str)]) -> String {
+    let mut text = String::with_capacity(
+        template.len() + args.iter().map(|(_, value)| value.len()).sum::<usize>(),
+    );
+    let bytes = template.as_bytes();
+    let mut copied = 0;
+    let mut index = 0;
+    while let Some(open) = find_byte(&bytes[index..], b'{').map(|open| open + index) {
+        let Some(close) = find_byte(&bytes[open + 1..], b'}').map(|close| close + open + 1) else {
+            break;
+        };
+        let name = &template[open + 1..close];
+        if let Some((_, value)) = args.iter().find(|(key, _)| *key == name) {
+            text.push_str(&template[copied..open]);
+            text.push_str(value);
+            copied = close + 1;
+            index = close + 1;
+        } else {
+            index = open + 1;
+        }
+    }
+    text.push_str(&template[copied..]);
     text
+}
+
+pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
+    interpolate_template(t(key, lang), args)
 }
 
 /// Prefix a message with the localized ERROR label (for GUI-generated log lines).
@@ -596,6 +640,30 @@ mod tests {
             }
             assert_eq!(resolve_language(*lang), *lang);
         }
+    }
+
+    #[test]
+    fn test_find_byte_across_word_boundaries() {
+        assert_eq!(find_byte(b"abc{def", b'{'), Some(3));
+        assert_eq!(find_byte("ääääääää{".as_bytes(), b'{'), Some(16));
+        assert_eq!(find_byte(b"abcdef", b'{'), None);
+        assert_eq!(find_byte(b"", b'{'), None);
+        assert_eq!(find_byte(b"abcdefgh}", b'}'), Some(8));
+    }
+
+    #[test]
+    fn test_interpolate_template_nested_placeholder_matches_replace_behavior() {
+        let text = interpolate_template("outer {{path}} done", &[("path", "fw.bin")]);
+        assert_eq!(text, "outer {fw.bin} done");
+    }
+
+    #[test]
+    fn test_interpolate_template_repeats_and_leaves_unknown_placeholders() {
+        let text = interpolate_template(
+            "{name} {missing} {name}",
+            &[("name", "firmware"), ("other", "unused")],
+        );
+        assert_eq!(text, "firmware {missing} firmware");
     }
 
     #[test]

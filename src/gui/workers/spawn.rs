@@ -64,6 +64,17 @@ pub fn send_op_failure(tx: &Sender<WorkerMsg>, lang: Language, e: String, failed
     let _ = tx.send(op_failed(t(failed_status, lang).into()));
 }
 
+fn send_operation_backend_error(
+    tx: &Sender<WorkerMsg>,
+    lang: Language,
+    err: BackendOpError,
+    failed_status: L10nKey,
+) {
+    send_backend_error(tx, lang, err, send_cancelled, |tx, lang, e| {
+        send_op_failure(tx, lang, e, failed_status)
+    });
+}
+
 /// Runs a worker job off the UI thread; wasm32 has no threads, so jobs run inline (ADR 0011).
 pub fn run_job(job: impl FnOnce() + Send + 'static) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -202,9 +213,7 @@ pub fn spawn_streaming_command(
                     progress: if success { 100.0 } else { 0.0 },
                 }));
             }
-            Err(err) => send_backend_error(&tx, lang, err, send_cancelled, |tx, lang, e| {
-                send_op_failure(tx, lang, e, L10nKey::StatusOpFailed)
-            }),
+            Err(err) => send_operation_backend_error(&tx, lang, err, L10nKey::StatusOpFailed),
         }
     });
 }
@@ -263,9 +272,7 @@ pub fn spawn_list_drives(
                         "> {cmd_display}"
                     ))));
                 }
-                send_backend_error(&tx, lang, err, send_cancelled, |tx, lang, e| {
-                    send_op_failure(tx, lang, e, L10nKey::StatusDriveListFailed)
-                });
+                send_operation_backend_error(&tx, lang, err, L10nKey::StatusDriveListFailed);
             }
         }
     });

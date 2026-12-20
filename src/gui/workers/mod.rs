@@ -169,6 +169,12 @@ fn handle_result(result: WorkerResult, state: &mut AppState) -> Option<Attention
     }
 }
 
+fn flush_pending_log(state: &mut AppState, pending_log: &mut Option<String>) {
+    if let Some(log) = pending_log.take() {
+        state.log(&log);
+    }
+}
+
 /// Drain the worker channel and apply each message to app state.
 /// Returns (needs_repaint, attention_request).
 pub fn drain_worker_messages(
@@ -177,11 +183,50 @@ pub fn drain_worker_messages(
 ) -> (bool, Option<Attention>) {
     let mut repaint = false;
     let mut attention = None;
+    let mut pending_progress = None;
+    let mut pending_log: Option<String> = None;
+    let mut drop_leading_empty_logs = state.runtime.log_text.is_empty();
     while let Ok(msg) = worker_rx.try_recv() {
         repaint = true;
-        if let Some(at) = handle_worker_msg(msg, state) {
-            attention = Some(at);
+        match msg {
+            WorkerMsg::Stream(StreamEvent::Progress(progress)) => {
+                pending_progress = Some(progress);
+            }
+            WorkerMsg::Stream(StreamEvent::Log(line)) => {
+                if drop_leading_empty_logs && pending_log.is_none() && line.is_empty() {
+                    continue;
+                }
+                if !line.is_empty() {
+                    drop_leading_empty_logs = false;
+                }
+                if let Some(log) = pending_log.as_mut() {
+                    log.push('\n');
+                    log.push_str(&line);
+                } else {
+                    pending_log = Some(line);
+                }
+            }
+            WorkerMsg::Stream(StreamEvent::Status { message, progress }) => {
+                flush_pending_log(state, &mut pending_log);
+                if let Some(latest) = pending_progress.take() {
+                    handle_stream(StreamEvent::Progress(latest), state);
+                }
+                handle_stream(StreamEvent::Status { message, progress }, state);
+            }
+            WorkerMsg::Done(result) => {
+                flush_pending_log(state, &mut pending_log);
+                if let Some(latest) = pending_progress.take() {
+                    handle_stream(StreamEvent::Progress(latest), state);
+                }
+                if let Some(at) = handle_worker_msg(WorkerMsg::Done(result), state) {
+                    attention = Some(at);
+                }
+            }
         }
+    }
+    flush_pending_log(state, &mut pending_log);
+    if let Some(latest) = pending_progress {
+        handle_stream(StreamEvent::Progress(latest), state);
     }
     (repaint, attention)
 }
