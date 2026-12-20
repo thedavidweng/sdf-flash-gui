@@ -105,11 +105,13 @@ fn drain_coalesced_log_flood_matches_sequential_log_state() {
     }
     drop(tx);
     drain_worker_messages(&mut drained, &rx);
-    assert_eq!(drained.runtime.log_text, sequential.runtime.log_text);
-    assert_eq!(
-        drained.runtime.log_line_count(),
-        sequential.runtime.log_line_count()
-    );
+    let drained_lines: Vec<_> = (0..drained.runtime.log_line_count())
+        .map(|row| drained.runtime.log_line(row).unwrap().to_string())
+        .collect();
+    let sequential_lines: Vec<_> = (0..sequential.runtime.log_line_count())
+        .map(|row| sequential.runtime.log_line(row).unwrap().to_string())
+        .collect();
+    assert_eq!(drained_lines, sequential_lines);
 }
 
 #[test]

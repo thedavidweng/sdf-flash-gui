@@ -5,84 +5,17 @@ use crate::process::OperationControl;
 
 use super::OperationMode;
 
-use std::ops::Range;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopDialog {
-    None,
-    ConfirmStop,
-    ConfirmForceKill,
-}
+mod chrome;
+mod log;
+mod runtime;
 
-/// Where the GUI runs: the desktop app, or the browser demo backed by a simulated drive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Host {
-    Desktop,
-    WebDemo,
-}
+pub use chrome::{Chrome, Host, PersistedSettings, ThemeChoice, SETTINGS_STORAGE_KEY};
+pub use runtime::{OperationRuntime, ShortcutHintCache, StatusTextCache, StopDialog};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ThemeChoice {
-    System,
-    Dark,
-    Light,
-}
-
-impl ThemeChoice {
-    pub fn to_egui(self) -> eframe::egui::ThemePreference {
-        match self {
-            Self::System => eframe::egui::ThemePreference::System,
-            Self::Dark => eframe::egui::ThemePreference::Dark,
-            Self::Light => eframe::egui::ThemePreference::Light,
-        }
-    }
-}
-
-/// Persisted user settings, stored via eframe `Storage` and restored on launch.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PersistedSettings {
-    pub backend: Backend,
-    pub tool_path: String,
-    pub sdf_path: String,
-    pub auto_detected: bool,
-    pub language: Language,
-    pub theme: ThemeChoice,
-}
-
-impl Default for PersistedSettings {
-    fn default() -> Self {
-        Self {
-            backend: Backend::SdfTool,
-            tool_path: String::new(),
-            sdf_path: String::new(),
-            auto_detected: false,
-            language: Language::Auto,
-            theme: ThemeChoice::System,
-        }
-    }
-}
-
-/// eframe `Storage` key under which [`PersistedSettings`] is saved.
-pub const SETTINGS_STORAGE_KEY: &str = "sdf-flash-gui-settings";
-
-/// Maximum log lines retained in [`OperationRuntime::log_text`].
-const LOG_MAX_LINES: usize = 500;
-
-#[derive(Debug)]
-pub struct Chrome {
-    pub exiting: bool,
-    pub show_settings: bool,
-    pub show_about: bool,
-    pub show_quit_confirmation: bool,
-    pub show_flash_failure_dialog: bool,
-    /// egui time until which the Settings toolbar button should pulse (no-backend nudge).
-    pub settings_nudge_until: Option<f64>,
-    pub language: Language,
-    pub resolved_lang: Language,
-    pub theme: ThemeChoice,
-    pub host: Host,
-}
+#[cfg(test)]
+use log::LOG_MAX_LINES;
 
 #[derive(Debug)]
 pub struct ToolConfig {
@@ -129,35 +62,6 @@ pub struct FlashWorkflow {
     pub pending_recover_browse: bool,
 }
 
-pub struct OperationRuntime {
-    pub status_message: String,
-    pub progress: f32,
-    pub progress_indeterminate: bool,
-    pub busy: bool,
-    pub probing: bool,
-    pub log_text: String,
-    log_line_offsets: Vec<Range<usize>>,
-    pub stop_dialog: StopDialog,
-    pub active_operation: Option<Arc<OperationControl>>,
-    pub probe_control: Option<Arc<OperationControl>>,
-    /// Drive index for the in-flight auto-probe (if any).
-    pub probing_drive: Option<usize>,
-    /// User declined force-kill; keep the UI locked until the backend exits.
-    pub waiting_for_backend_stop: bool,
-}
-
-impl OperationRuntime {
-    pub fn log_line_count(&self) -> usize {
-        self.log_line_offsets.len()
-    }
-
-    pub fn log_line(&self, idx: usize) -> Option<&str> {
-        self.log_line_offsets
-            .get(idx)
-            .map(|range| &self.log_text[range.clone()])
-    }
-}
-
 pub struct AppState {
     pub chrome: Chrome,
     pub config: ToolConfig,
@@ -171,6 +75,7 @@ impl AppState {
     fn defaults() -> Self {
         Self {
             chrome: Chrome {
+                shortcut_hints: ShortcutHintCache::default(),
                 exiting: false,
                 show_settings: false,
                 show_about: false,
@@ -218,20 +123,7 @@ impl AppState {
                 wrong_firmware_path: String::new(),
                 pending_recover_browse: false,
             },
-            runtime: OperationRuntime {
-                status_message: t(L10nKey::StatusReady, Language::English).to_string(),
-                progress: 0.0,
-                progress_indeterminate: false,
-                busy: false,
-                probing: false,
-                log_text: String::new(),
-                log_line_offsets: Vec::new(),
-                stop_dialog: StopDialog::None,
-                active_operation: None,
-                probe_control: None,
-                probing_drive: None,
-                waiting_for_backend_stop: false,
-            },
+            runtime: OperationRuntime::default(),
             operation_mode: OperationMode::Write,
         }
     }
@@ -283,61 +175,6 @@ impl AppState {
             language: self.chrome.language,
             theme: self.chrome.theme,
         }
-    }
-
-    pub fn log(&mut self, msg: &str) {
-        if self.runtime.log_text.is_empty() && msg.is_empty() {
-            return;
-        }
-        let old_len = self.runtime.log_text.len();
-        let msg_start = if old_len == 0 {
-            0
-        } else {
-            let last_byte = self.runtime.log_text.as_bytes()[old_len - 1];
-            self.runtime.log_text.push('\n');
-            if last_byte == b'\n' {
-                self.runtime.log_line_offsets.push(old_len..old_len);
-            } else if last_byte == b'\r' {
-                if let Some(last_line) = self.runtime.log_line_offsets.last_mut() {
-                    last_line.end -= 1;
-                }
-            }
-            old_len + 1
-        };
-        self.runtime.log_text.push_str(msg);
-        push_line_ranges(&mut self.runtime.log_line_offsets, msg, msg_start);
-        self.trim_log();
-    }
-
-    fn trim_log(&mut self) {
-        let line_count = self.runtime.log_line_offsets.len();
-        if line_count <= LOG_MAX_LINES {
-            return;
-        }
-        let drop_lines = line_count - (LOG_MAX_LINES - 1);
-        let Some(cut_from) = self
-            .runtime
-            .log_line_offsets
-            .get(drop_lines)
-            .map(|range| range.start)
-        else {
-            return;
-        };
-        let mut truncated = String::from(t(L10nKey::LogTruncated, self.chrome.resolved_lang));
-        truncated.push('\n');
-        let prefix_len = truncated.len();
-        self.runtime.log_text.replace_range(..cut_from, &truncated);
-        self.runtime.log_line_offsets.drain(..drop_lines);
-        for range in &mut self.runtime.log_line_offsets {
-            if cut_from >= prefix_len {
-                range.start -= cut_from - prefix_len;
-                range.end -= cut_from - prefix_len;
-            } else {
-                range.start += prefix_len - cut_from;
-                range.end += prefix_len - cut_from;
-            }
-        }
-        self.runtime.log_line_offsets.insert(0, 0..prefix_len - 1);
     }
 
     pub fn selected_drive(&self) -> Option<&Drive> {
@@ -458,22 +295,6 @@ impl AppState {
     #[cfg(test)]
     pub fn new_no_backend() -> Self {
         Self::defaults()
-    }
-}
-
-fn push_line_ranges(offsets: &mut Vec<Range<usize>>, msg: &str, base: usize) {
-    let mut line_start = 0;
-    for (newline_idx, _) in msg.match_indices('\n') {
-        let line_end = if newline_idx > 0 && msg.as_bytes()[newline_idx - 1] == b'\r' {
-            newline_idx - 1
-        } else {
-            newline_idx
-        };
-        offsets.push(base + line_start..base + line_end);
-        line_start = newline_idx + 1;
-    }
-    if line_start < msg.len() {
-        offsets.push(base + line_start..base + msg.len());
     }
 }
 
@@ -742,12 +563,16 @@ mod tests {
         for i in 0..(LOG_MAX_LINES + 50) {
             state.log(&format!("line {i}"));
         }
-        let lines: Vec<&str> = state.runtime.log_text.lines().collect();
-        assert!(lines.len() <= LOG_MAX_LINES);
-        assert_eq!(state.runtime.log_line_count(), lines.len());
-        assert!(state.runtime.log_text.contains("truncated"));
-        assert_eq!(lines.last().copied(), Some("line 549"));
-        assert_log_cache_matches_lines(&state);
+        assert_eq!(state.runtime.log_line_count(), LOG_MAX_LINES);
+        assert!(state
+            .runtime
+            .log_line(0)
+            .is_some_and(|line| line.contains("truncated")));
+        for row in 1..LOG_MAX_LINES {
+            let expected = format!("line {}", row + 50);
+            assert_eq!(state.runtime.log_line(row), Some(expected.as_str()));
+        }
+        assert_eq!(state.runtime.log_line(LOG_MAX_LINES), None);
     }
 
     #[test]
@@ -817,5 +642,175 @@ mod tests {
         assert_eq!(d.language, Language::Auto);
         assert_eq!(d.theme, ThemeChoice::System);
         assert!(d.tool_path.is_empty());
+    }
+
+    #[test]
+    fn status_widget_text_follows_status_and_trims_existing_ellipsis() {
+        let mut state = AppState::new_no_backend();
+        state.set_status("Writing firmware…", 20.0);
+        let first = state.runtime.status_widget_text();
+        assert_eq!(first.text(), "Writing firmware…");
+        let cached = state.runtime.status_widget_text();
+        assert_eq!(cached.text(), first.text());
+        state.set_status("Reading firmware", 40.0);
+        assert_eq!(
+            state.runtime.status_widget_text().text(),
+            "Reading firmware…"
+        );
+    }
+
+    #[test]
+    fn shortcut_hint_cache_includes_platform_combo_and_extra_lines() {
+        let mut state = AppState::new_no_backend();
+        let combo = if cfg!(target_os = "macos") {
+            "⌘R"
+        } else {
+            "Ctrl+R"
+        };
+        assert_eq!(
+            state
+                .chrome
+                .shortcut_hints
+                .get("Refresh", "⌘R", "Ctrl+R", None)
+                .text(),
+            format!("Refresh ({combo})")
+        );
+        assert_eq!(
+            state
+                .chrome
+                .shortcut_hints
+                .get("Refresh", "⌘R", "Ctrl+R", Some("No drives found"))
+                .text(),
+            format!("Refresh ({combo})\nNo drives found")
+        );
+    }
+
+    struct ReferenceLog {
+        text: String,
+        offsets: Vec<std::ops::Range<usize>>,
+    }
+
+    impl ReferenceLog {
+        fn log(&mut self, msg: &str) {
+            if self.text.is_empty() && msg.is_empty() {
+                return;
+            }
+            let old_len = self.text.len();
+            let msg_start = if old_len == 0 {
+                0
+            } else {
+                let last_byte = self.text.as_bytes()[old_len - 1];
+                self.text.push('\n');
+                if last_byte == b'\n' {
+                    self.offsets.push(old_len..old_len);
+                } else if last_byte == b'\r' {
+                    if let Some(last_line) = self.offsets.last_mut() {
+                        last_line.end -= 1;
+                    }
+                }
+                old_len + 1
+            };
+            self.text.push_str(msg);
+            let mut line_start = 0;
+            for (newline_idx, _) in msg.match_indices('\n') {
+                let line_end = if newline_idx > 0 && msg.as_bytes()[newline_idx - 1] == b'\r' {
+                    newline_idx - 1
+                } else {
+                    newline_idx
+                };
+                self.offsets
+                    .push(msg_start + line_start..msg_start + line_end);
+                line_start = newline_idx + 1;
+            }
+            if line_start < msg.len() {
+                self.offsets
+                    .push(msg_start + line_start..msg_start + msg.len());
+            }
+            if self.offsets.len() <= LOG_MAX_LINES {
+                return;
+            }
+            let drop_lines = self.offsets.len() - (LOG_MAX_LINES - 1);
+            let Some(cut_from) = self.offsets.get(drop_lines).map(|range| range.start) else {
+                return;
+            };
+            let mut truncated = t(L10nKey::LogTruncated, Language::English).to_string();
+            truncated.push('\n');
+            let prefix_len = truncated.len();
+            self.text.replace_range(..cut_from, &truncated);
+            self.offsets.drain(..drop_lines);
+            for range in &mut self.offsets {
+                range.start = range.start + prefix_len - cut_from;
+                range.end = range.end + prefix_len - cut_from;
+            }
+            self.offsets.insert(0, 0..prefix_len - 1);
+        }
+    }
+
+    #[test]
+    fn log_rows_match_reference_text_byte_for_byte_after_mixed_overflow() {
+        let mut state = AppState::new_no_backend();
+        let mut reference = ReferenceLog {
+            text: String::new(),
+            offsets: Vec::new(),
+        };
+        for i in 0..700 {
+            let msg = match i % 7 {
+                0 => format!("line {i}"),
+                1 => format!("progress {i}\r"),
+                2 => format!("multi {i}\nnext {i}"),
+                3 => String::new(),
+                4 => format!("blank {i}\n"),
+                5 => format!("crlf {i}\r\nafter {i}"),
+                _ => format!("tail {i}"),
+            };
+            state.log(&msg);
+            reference.log(&msg);
+        }
+        let expected: Vec<&str> = reference.text.lines().collect();
+        let actual: Vec<&str> = (0..state.runtime.log_line_count())
+            .map(|row| state.runtime.log_line(row).unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn log_truncation_preserves_carriage_return_update_semantics() {
+        let mut state = AppState::new_no_backend();
+        for i in 0..(LOG_MAX_LINES + 50) {
+            state.log(&format!("line {i}"));
+        }
+        state.log("progress\r");
+        assert_eq!(
+            state.runtime.log_line(state.runtime.log_line_count() - 1),
+            Some("progress\r")
+        );
+        state.log("done");
+        assert_eq!(
+            state.runtime.log_line(state.runtime.log_line_count() - 2),
+            Some("progress")
+        );
+        assert_eq!(
+            state.runtime.log_line(state.runtime.log_line_count() - 1),
+            Some("done")
+        );
+        assert_eq!(state.runtime.log_line_count(), LOG_MAX_LINES);
+    }
+
+    #[test]
+    fn log_backing_storage_overhead_stays_bounded() {
+        let mut state = AppState::new_no_backend();
+        for i in 0..2_000 {
+            state.log(&format!("line {i}"));
+        }
+        let visible_bytes = (1..state.runtime.log_line_count())
+            .map(|row| state.runtime.log_line(row).unwrap().len())
+            .sum::<usize>()
+            + state.runtime.log_line_count()
+            - 2;
+        assert!(
+            state.runtime.log_text.len() <= visible_bytes + visible_bytes / 4 + 1,
+            "backing {} visible {visible_bytes}",
+            state.runtime.log_text.len()
+        );
     }
 }

@@ -1,4 +1,5 @@
-use sdf_flash_gui::gui::{drain_worker_messages, AppState, StreamEvent, WorkerMsg};
+use sdf_flash_gui::gui::state::AppState;
+use sdf_flash_gui::gui::{drain_worker_messages, StreamEvent, WorkerMsg};
 use sdf_flash_gui::i18n::{t, t_with_args, L10nKey, Language};
 use std::hint::black_box;
 use std::time::Instant;

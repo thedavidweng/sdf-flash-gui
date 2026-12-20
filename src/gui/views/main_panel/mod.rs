@@ -18,7 +18,7 @@ mod log_panel;
 mod widgets;
 
 pub(crate) use widgets::file_picker;
-use widgets::shortcut_hint;
+use widgets::{shortcut_hint, tooltip_button};
 
 pub fn show_main_ui(
     ui: &mut egui::Ui,
@@ -48,150 +48,16 @@ pub fn show_main_ui(
         state.chrome.settings_nudge_until = None;
     }
 
-    let mut settings_btn_rect = egui::Rect::NOTHING;
     let mut get_makemkv_link_rect = egui::Rect::NOTHING;
-
-    ui.horizontal(|ui| {
-        let refresh_text = t(L10nKey::TooltipRefresh, state.chrome.resolved_lang);
-        let mut refresh_hint = shortcut_hint(refresh_text, "⌘R", "Ctrl+R");
-        if state.drive.drives.is_empty() {
-            refresh_hint = format!(
-                "{refresh_hint}\n{}",
-                t(L10nKey::HelpEmptyDrives, state.chrome.resolved_lang)
-            );
-        }
-        let refresh_resp = ui.add_enabled(
-            backend_ok && !state.runtime.busy && !state.runtime.probing,
-            super::super::toolbar_icon_button(ui, icon::ARROW_CLOCKWISE),
-        );
-        refresh_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                refresh_resp.enabled(),
-                refresh_text,
-            )
-        });
-        if refresh_resp.on_hover_text(refresh_hint).clicked() {
-            spawn_list_drives(worker_tx, state, runner, true);
-        }
-        let settings_text = t(L10nKey::TooltipSettings, state.chrome.resolved_lang);
-        let settings_hint = shortcut_hint(settings_text, "⌘,", "Ctrl+,");
-        let mut settings_btn = super::super::toolbar_icon_button(ui, icon::GEAR);
-        if settings_highlight > 0.0 {
-            let accent = ui.visuals().selection.bg_fill;
-            let alpha = (settings_highlight * 180.0).clamp(0.0, 180.0) as u8;
-            settings_btn = settings_btn.fill(egui::Color32::from_rgba_unmultiplied(
-                accent.r(),
-                accent.g(),
-                accent.b(),
-                alpha,
-            ));
-        }
-        let settings_resp = ui.add(settings_btn);
-        settings_btn_rect = settings_resp.rect;
-        if settings_highlight > 0.05 {
-            let accent = ui.visuals().selection.bg_fill;
-            let glow_alpha = (settings_highlight * 220.0).clamp(0.0, 220.0) as u8;
-            ui.painter().rect_stroke(
-                settings_resp.rect,
-                ui.visuals().widgets.inactive.corner_radius,
-                egui::Stroke::new(
-                    1.5_f32,
-                    egui::Color32::from_rgba_unmultiplied(
-                        accent.r(),
-                        accent.g(),
-                        accent.b(),
-                        glow_alpha,
-                    ),
-                ),
-                egui::StrokeKind::Outside,
-            );
-        }
-        settings_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                settings_resp.enabled(),
-                settings_text,
-            )
-        });
-        if settings_resp.on_hover_text(settings_hint).clicked() {
-            state.chrome.show_settings = true;
-            state.chrome.settings_nudge_until = None;
-        }
-        let about_text = t(L10nKey::TooltipAbout, state.chrome.resolved_lang);
-        let about_hint = shortcut_hint(about_text, "⌘I", "Ctrl+I");
-        let about_resp = ui.add(super::super::toolbar_icon_button(ui, icon::INFO));
-        about_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, about_resp.enabled(), about_text)
-        });
-        if about_resp.on_hover_text(about_hint).clicked() {
-            state.chrome.show_about = true;
-        }
-        let quit_text = t(L10nKey::MenuQuit, state.chrome.resolved_lang);
-        let quit_hint = shortcut_hint(quit_text, "⌘Q", "Alt+F4");
-        let quit_resp = ui.add_enabled(
-            ops::system_access(state),
-            super::super::toolbar_icon_button(ui, icon::X),
-        );
-        quit_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, quit_resp.enabled(), quit_text)
-        });
-        if quit_resp.on_hover_text(quit_hint).clicked() {
-            ops::request_app_quit(ctx, state);
-        }
-        if state.runtime.busy || state.runtime.probing {
-            ui.spinner();
-        }
-        let theme_width = ui.available_width();
-        ui.allocate_ui_with_layout(
-            egui::vec2(theme_width, ui.available_height()),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                let lang = state.chrome.resolved_lang;
-                let current = state.chrome.theme;
-                for (choice, glyph, key, pref) in [
-                    (
-                        ThemeChoice::Light,
-                        icon::SUN,
-                        L10nKey::ThemeLight,
-                        egui::ThemePreference::Light,
-                    ),
-                    (
-                        ThemeChoice::Dark,
-                        icon::MOON,
-                        L10nKey::ThemeDark,
-                        egui::ThemePreference::Dark,
-                    ),
-                    (
-                        ThemeChoice::System,
-                        icon::DESKTOP,
-                        L10nKey::ThemeSystem,
-                        egui::ThemePreference::System,
-                    ),
-                ] {
-                    let label = t(key, lang);
-                    let resp = ui
-                        .selectable_label(
-                            current == choice,
-                            egui::RichText::new(glyph).size(button_text_size(ui)),
-                        )
-                        .on_hover_text(label);
-                    resp.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::SelectableLabel,
-                            true,
-                            current == choice,
-                            label,
-                        )
-                    });
-                    if resp.clicked() {
-                        state.chrome.theme = choice;
-                        ctx.set_theme(pref);
-                    }
-                }
-            },
-        );
-    });
+    let settings_btn_rect = show_toolbar(
+        ui,
+        ctx,
+        state,
+        worker_tx,
+        runner,
+        backend_ok,
+        settings_highlight,
+    );
 
     if !backend_ok {
         ui.add_space(GAP_SMALL);
@@ -243,4 +109,157 @@ pub fn show_main_ui(
             }
         }
     }
+}
+
+fn show_toolbar(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    state: &mut AppState,
+    worker_tx: &mpsc::Sender<WorkerMsg>,
+    runner: &std::sync::Arc<dyn process::ProcessRunner>,
+    backend_ok: bool,
+    settings_highlight: f32,
+) -> egui::Rect {
+    let mut settings_btn_rect = egui::Rect::NOTHING;
+
+    let lang = state.chrome.resolved_lang;
+    let refresh_text = t(L10nKey::TooltipRefresh, lang);
+    let refresh_extra = state
+        .drive
+        .drives
+        .is_empty()
+        .then(|| t(L10nKey::HelpEmptyDrives, lang));
+    let refresh_hint = shortcut_hint(state, refresh_text, "⌘R", "Ctrl+R", refresh_extra);
+    let settings_text = t(L10nKey::TooltipSettings, lang);
+    let settings_hint = shortcut_hint(state, settings_text, "⌘,", "Ctrl+,", None);
+    let about_text = t(L10nKey::TooltipAbout, lang);
+    let about_hint = shortcut_hint(state, about_text, "⌘I", "Ctrl+I", None);
+    let quit_text = t(L10nKey::MenuQuit, lang);
+    let quit_hint = shortcut_hint(state, quit_text, "⌘Q", "Alt+F4", None);
+
+    ui.horizontal(|ui| {
+        let refresh_resp = tooltip_button(
+            ui,
+            super::super::toolbar_icon_button(ui, icon::ARROW_CLOCKWISE),
+            backend_ok && !state.runtime.busy && !state.runtime.probing,
+            refresh_text,
+            refresh_hint,
+        );
+        if refresh_resp.clicked() {
+            spawn_list_drives(worker_tx, state, runner, true);
+        }
+        let mut settings_btn = super::super::toolbar_icon_button(ui, icon::GEAR);
+        if settings_highlight > 0.0 {
+            let accent = ui.visuals().selection.bg_fill;
+            let alpha = (settings_highlight * 180.0).clamp(0.0, 180.0) as u8;
+            settings_btn = settings_btn.fill(egui::Color32::from_rgba_unmultiplied(
+                accent.r(),
+                accent.g(),
+                accent.b(),
+                alpha,
+            ));
+        }
+        let settings_resp = tooltip_button(ui, settings_btn, true, settings_text, settings_hint);
+        settings_btn_rect = settings_resp.rect;
+        if settings_highlight > 0.05 {
+            let accent = ui.visuals().selection.bg_fill;
+            let glow_alpha = (settings_highlight * 220.0).clamp(0.0, 220.0) as u8;
+            ui.painter().rect_stroke(
+                settings_resp.rect,
+                ui.visuals().widgets.inactive.corner_radius,
+                egui::Stroke::new(
+                    1.5_f32,
+                    egui::Color32::from_rgba_unmultiplied(
+                        accent.r(),
+                        accent.g(),
+                        accent.b(),
+                        glow_alpha,
+                    ),
+                ),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if settings_resp.clicked() {
+            state.chrome.show_settings = true;
+            state.chrome.settings_nudge_until = None;
+        }
+        let about_resp = tooltip_button(
+            ui,
+            super::super::toolbar_icon_button(ui, icon::INFO),
+            true,
+            about_text,
+            about_hint,
+        );
+        if about_resp.clicked() {
+            state.chrome.show_about = true;
+        }
+        let quit_resp = tooltip_button(
+            ui,
+            super::super::toolbar_icon_button(ui, icon::X),
+            ops::system_access(state),
+            quit_text,
+            quit_hint,
+        );
+        if quit_resp.clicked() {
+            ops::request_app_quit(ctx, state);
+        }
+        if state.runtime.busy || state.runtime.probing {
+            ui.spinner();
+        }
+        show_theme_picker(ui, ctx, state);
+    });
+
+    settings_btn_rect
+}
+
+fn show_theme_picker(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut AppState) {
+    let theme_width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(theme_width, ui.available_height()),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let lang = state.chrome.resolved_lang;
+            let current = state.chrome.theme;
+            for (choice, glyph, key, pref) in [
+                (
+                    ThemeChoice::Light,
+                    icon::SUN,
+                    L10nKey::ThemeLight,
+                    egui::ThemePreference::Light,
+                ),
+                (
+                    ThemeChoice::Dark,
+                    icon::MOON,
+                    L10nKey::ThemeDark,
+                    egui::ThemePreference::Dark,
+                ),
+                (
+                    ThemeChoice::System,
+                    icon::DESKTOP,
+                    L10nKey::ThemeSystem,
+                    egui::ThemePreference::System,
+                ),
+            ] {
+                let label = t(key, lang);
+                let resp = ui
+                    .selectable_label(
+                        current == choice,
+                        egui::RichText::new(glyph).size(button_text_size(ui)),
+                    )
+                    .on_hover_text(label);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        current == choice,
+                        label,
+                    )
+                });
+                if resp.clicked() {
+                    state.chrome.theme = choice;
+                    ctx.set_theme(pref);
+                }
+            }
+        },
+    );
 }
