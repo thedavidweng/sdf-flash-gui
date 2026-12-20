@@ -1,531 +1,23 @@
-use std::io::{BufRead, BufReader};
-use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+mod control;
+mod outcome;
+mod run;
+mod stream;
 
-/// Outcome of a cancellable backend command.
-pub enum CommandRunOutcome {
-    Completed(CommandOutput),
-    Cancelled,
-    NeedsForceKill,
-}
-
-/// Shared handle for cancelling a running backend process.
-#[derive(Clone)]
-pub struct OperationControl {
-    cancel_requested: Arc<AtomicBool>,
-    force_kill: Arc<AtomicBool>,
-    child_exited: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
-}
-
-impl OperationControl {
-    pub fn new() -> Self {
-        Self {
-            cancel_requested: Arc::new(AtomicBool::new(false)),
-            force_kill: Arc::new(AtomicBool::new(false)),
-            child_exited: Arc::new(AtomicBool::new(false)),
-            child: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    pub fn is_cancel_requested(&self) -> bool {
-        self.cancel_requested.load(Ordering::SeqCst)
-    }
-
-    pub fn is_force_kill_requested(&self) -> bool {
-        self.force_kill.load(Ordering::SeqCst)
-    }
-
-    /// Ask the backend to stop gracefully (e.g. SIGINT).
-    pub fn request_graceful_cancel(&self) {
-        self.cancel_requested.store(true, Ordering::SeqCst);
-        let _ = self.with_child(|child| try_graceful_terminate(child));
-    }
-
-    /// Forcibly terminate the backend process.
-    pub fn request_force_kill(&self) {
-        self.force_kill.store(true, Ordering::SeqCst);
-        self.cancel_requested.store(true, Ordering::SeqCst);
-        let _ = self.with_child(|child| child.kill());
-    }
-
-    /// Block until the registered child is reaped, force-killing first if needed.
-    pub fn reap_registered_child(&self) {
-        let Some(mut child) = self.child.lock().ok().and_then(|mut guard| guard.take()) else {
-            return;
-        };
-        if child.try_wait().ok().flatten().is_none() {
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        self.child_exited.store(true, Ordering::SeqCst);
-    }
-
-    /// Returns true while the registered child process is still running.
-    pub fn is_child_running(&self) -> bool {
-        if self.child_exited.load(Ordering::SeqCst) {
-            return false;
-        }
-        self.child.lock().ok().is_some_and(|mut guard| {
-            guard.as_mut().is_some_and(|child| {
-                let running = matches!(child.try_wait(), Ok(None));
-                if !running {
-                    self.child_exited.store(true, Ordering::SeqCst);
-                }
-                running
-            })
-        })
-    }
-
-    pub(crate) fn register_child(&self, child: Child) {
-        self.child_exited.store(false, Ordering::SeqCst);
-        if let Ok(mut guard) = self.child.lock() {
-            *guard = Some(child);
-        }
-    }
-
-    fn take_child(&self) -> Option<Child> {
-        self.child.lock().ok().and_then(|mut guard| guard.take())
-    }
-
-    fn with_child<R>(&self, f: impl FnOnce(&mut Child) -> R) -> Option<R> {
-        self.child
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.as_mut().map(f))
-    }
-
-    fn child_exit_status(&self) -> Option<ExitStatus> {
-        self.child.lock().ok().and_then(|mut guard| {
-            guard
-                .as_mut()
-                .and_then(|child| child.try_wait().ok().flatten())
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_cancel_requested_for_test(&self) {
-        self.cancel_requested.store(true, Ordering::SeqCst);
-    }
-}
-
-impl Default for OperationControl {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-const GRACEFUL_CANCEL_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_millis(800)
-} else {
-    Duration::from_secs(5)
-};
-const POLL_INTERVAL: Duration = if cfg!(test) {
-    Duration::from_millis(5)
-} else {
-    Duration::from_millis(100)
-};
+pub use control::OperationControl;
+pub use outcome::{CommandOutput, CommandRunOutcome};
+pub use run::{run_command_cancellable, run_command_streaming_cancellable, ProcessRunner};
+pub use stream::{for_each_lossy_line, for_each_lossy_line_ref};
 
 #[cfg(test)]
-thread_local! {
-    static SKIP_GRACEFUL_TERMINATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn try_graceful_terminate(child: &Child) -> Result<(), String> {
-    #[cfg(test)]
-    if SKIP_GRACEFUL_TERMINATE.with(|skip| skip.get()) {
-        let _ = child;
-        return Ok(());
-    }
-
-    let pid = child.id();
-    #[cfg(unix)]
-    {
-        let status = Command::new("kill")
-            .args(["-INT", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| format!("failed to send SIGINT to {pid}: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("kill -INT {pid} exited with {status}"))
-        }
-    }
-    #[cfg(windows)]
-    {
-        let status = Command::new("taskkill")
-            .args(["/PID", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| format!("failed to request graceful stop for {pid}: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("taskkill /PID {pid} exited with {status}"))
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        Err(format!(
-            "graceful stop is unsupported for {pid} on this platform"
-        ))
-    }
-}
-
-fn finish_cancelled_child(
-    control: &OperationControl,
-    stdout: String,
-    stderr: String,
-) -> Result<CommandRunOutcome, String> {
-    if !control.is_cancel_requested() && !control.is_force_kill_requested() {
-        if let Some(status) = control.child_exit_status() {
-            let _ = control.take_child();
-            return Ok(CommandRunOutcome::Completed(CommandOutput {
-                status,
-                stdout,
-                stderr,
-            }));
-        }
-    }
-
-    if !control.is_force_kill_requested() {
-        let _ = control.with_child(|child| try_graceful_terminate(child));
-    }
-
-    let deadline = Instant::now() + GRACEFUL_CANCEL_TIMEOUT;
-    loop {
-        if control.child_exit_status().is_some() {
-            let _ = control.take_child();
-            return Ok(CommandRunOutcome::Cancelled);
-        }
-        if control.is_force_kill_requested() {
-            let _ = control.with_child(|child| child.kill());
-            continue;
-        }
-        if Instant::now() >= deadline && !control.is_force_kill_requested() {
-            return Ok(CommandRunOutcome::NeedsForceKill);
-        }
-        thread::sleep(POLL_INTERVAL);
-    }
-}
-
-/// Result of running an external command.
-pub struct CommandOutput {
-    pub status: std::process::ExitStatus,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-impl CommandOutput {
-    pub fn success(&self) -> bool {
-        self.status.success()
-    }
-
-    pub fn combined(&self) -> String {
-        let out = self.stdout.trim();
-        let err = self.stderr.trim();
-        match (out.is_empty(), err.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => out.to_string(),
-            (true, false) => err.to_string(),
-            (false, false) => format!("{out}\n{err}"),
-        }
-    }
-}
-
-fn spawn_with_pipes(
-    program: &str,
-    args: &[String],
-) -> Result<(Child, ChildStdout, ChildStderr), String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to run {program}: {e}"))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "failed to capture stdout".to_string())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "failed to capture stderr".to_string())?;
-
-    Ok((child, stdout, stderr))
-}
-
-/// Run an external command and return stdout+stderr (cancellable).
-/// Stream a pipe line by line, lossy-decoding invalid UTF-8 instead of
-/// stopping at it — a single binary line must not truncate backend output.
-fn for_each_lossy_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
-    let mut reader = BufReader::new(reader);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                if buf.last() == Some(&b'\n') {
-                    buf.pop();
-                    if buf.last() == Some(&b'\r') {
-                        buf.pop();
-                    }
-                }
-                on_line(String::from_utf8_lossy(&buf).into_owned());
-            }
-        }
-    }
-}
-
-fn collect_lossy_lines(reader: impl std::io::Read) -> String {
-    let mut lines = Vec::new();
-    for_each_lossy_line(reader, |line| lines.push(line));
-    lines.join("\n")
-}
-
-pub fn run_command_cancellable(
-    program: &str,
-    args: &[String],
-    control: Option<&OperationControl>,
-) -> Result<CommandRunOutcome, String> {
-    let (child, stdout, stderr) = spawn_with_pipes(program, args)?;
-
-    let stdout_handle = thread::spawn(move || collect_lossy_lines(stdout));
-    let stderr_handle = thread::spawn(move || collect_lossy_lines(stderr));
-
-    let mut owned_child = Some(child);
-    if let Some(control) = control {
-        let child = owned_child
-            .take()
-            .ok_or_else(|| "child process handle missing".to_string())?;
-        control.register_child(child);
-        loop {
-            if control.is_cancel_requested() || control.is_force_kill_requested() {
-                let outcome = finish_cancelled_child(control, String::new(), String::new())?;
-                join_pipe_readers(stdout_handle, stderr_handle, &outcome);
-                return Ok(outcome);
-            }
-            if !control.is_child_running() {
-                break;
-            }
-            thread::sleep(POLL_INTERVAL);
-        }
-        let stdout = stdout_handle
-            .join()
-            .map_err(|_| "stdout reader panicked".to_string())?;
-        let stderr = stderr_handle
-            .join()
-            .map_err(|_| "stderr reader panicked".to_string())?;
-        return completed_or_cancelled_after_pipes(control, stdout, stderr);
-    }
-
-    let status = owned_child
-        .take()
-        .ok_or_else(|| "child process handle missing".to_string())?
-        .wait()
-        .map_err(|e| e.to_string())?;
-    let stdout = stdout_handle
-        .join()
-        .map_err(|_| "stdout reader panicked".to_string())?;
-    let stderr = stderr_handle
-        .join()
-        .map_err(|_| "stderr reader panicked".to_string())?;
-
-    Ok(CommandRunOutcome::Completed(CommandOutput {
-        status,
-        stdout,
-        stderr,
-    }))
-}
-
-/// Run a command, invoking `on_line` for each stdout/stderr line as it arrives (cancellable).
-pub fn run_command_streaming_cancellable<F>(
-    program: &str,
-    args: &[String],
-    mut on_line: F,
-    control: Option<&OperationControl>,
-) -> Result<CommandRunOutcome, String>
-where
-    F: FnMut(&str),
-{
-    let (child, stdout, stderr) = spawn_with_pipes(program, args)?;
-
-    enum PipeLine {
-        Out(String),
-        Err(String),
-    }
-
-    let (tx, rx) = mpsc::channel::<PipeLine>();
-    let tx_out = tx.clone();
-
-    let stdout_handle = thread::spawn(move || {
-        for_each_lossy_line(stdout, |line| {
-            let _ = tx_out.send(PipeLine::Out(line));
-        });
-    });
-
-    let tx_err = tx.clone();
-    let stderr_handle = thread::spawn(move || {
-        for_each_lossy_line(stderr, |line| {
-            let _ = tx_err.send(PipeLine::Err(line));
-        });
-    });
-
-    drop(tx);
-
-    let mut owned_child = Some(child);
-    if let Some(control) = control {
-        let child = owned_child
-            .take()
-            .ok_or_else(|| "child process handle missing".to_string())?;
-        control.register_child(child);
-    }
-
-    let mut stdout_buf = String::new();
-    let mut stderr_buf = String::new();
-    let mut cancelled = false;
-    loop {
-        if let Some(control) = control {
-            if control.is_cancel_requested() || control.is_force_kill_requested() {
-                cancelled = true;
-                break;
-            }
-        }
-        match rx.recv_timeout(POLL_INTERVAL) {
-            Ok(msg) => {
-                let line = match msg {
-                    PipeLine::Out(line) => {
-                        if !stdout_buf.is_empty() {
-                            stdout_buf.push('\n');
-                        }
-                        stdout_buf.push_str(&line);
-                        line
-                    }
-                    PipeLine::Err(line) => {
-                        if !stderr_buf.is_empty() {
-                            stderr_buf.push('\n');
-                        }
-                        stderr_buf.push_str(&line);
-                        line
-                    }
-                };
-                on_line(&line);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-
-    if let Some(control) = control {
-        if cancelled || control.is_cancel_requested() || control.is_force_kill_requested() {
-            let outcome = finish_cancelled_child(control, stdout_buf, stderr_buf)?;
-            join_pipe_readers(stdout_handle, stderr_handle, &outcome);
-            return Ok(outcome);
-        }
-        let status = wait_for_registered_child(control)?;
-        stdout_handle
-            .join()
-            .map_err(|_| "stdout reader panicked".to_string())?;
-        stderr_handle
-            .join()
-            .map_err(|_| "stderr reader panicked".to_string())?;
-        return Ok(CommandRunOutcome::Completed(CommandOutput {
-            status,
-            stdout: stdout_buf,
-            stderr: stderr_buf,
-        }));
-    }
-
-    stdout_handle
-        .join()
-        .map_err(|_| "stdout reader panicked".to_string())?;
-    stderr_handle
-        .join()
-        .map_err(|_| "stderr reader panicked".to_string())?;
-
-    let status = owned_child
-        .take()
-        .ok_or_else(|| "child process handle missing".to_string())?
-        .wait()
-        .map_err(|e| e.to_string())?;
-
-    Ok(CommandRunOutcome::Completed(CommandOutput {
-        status,
-        stdout: stdout_buf,
-        stderr: stderr_buf,
-    }))
-}
-
-fn completed_or_cancelled_after_pipes(
-    control: &OperationControl,
-    stdout: String,
-    stderr: String,
-) -> Result<CommandRunOutcome, String> {
-    if control.is_cancel_requested() || control.is_force_kill_requested() {
-        finish_cancelled_child(control, stdout, stderr)
-    } else {
-        let status = wait_for_registered_child(control)?;
-        Ok(CommandRunOutcome::Completed(CommandOutput {
-            status,
-            stdout,
-            stderr,
-        }))
-    }
-}
-
-fn wait_for_registered_child(control: &OperationControl) -> Result<ExitStatus, String> {
-    let mut child = control
-        .take_child()
-        .ok_or_else(|| "child handle missing".to_string())?;
-    child.wait().map_err(|e| e.to_string())
-}
-
-/// Join pipe reader threads unless the child still needs a force-kill prompt.
-/// Joining while the backend is alive would block on pipe EOF indefinitely.
-fn join_pipe_readers<T>(
-    stdout: thread::JoinHandle<T>,
-    stderr: thread::JoinHandle<T>,
-    outcome: &CommandRunOutcome,
-) {
-    if matches!(outcome, CommandRunOutcome::NeedsForceKill) {
-        drop(stdout);
-        drop(stderr);
-    } else {
-        let _ = stdout.join();
-        let _ = stderr.join();
-    }
-}
-
-/// Seam for backend process execution.
-///
-/// Production uses [`crate::process_runner::NativeRunner`] (coverage-ignored thin
-/// adapter). Tests inject mocks that implement this trait.
-pub trait ProcessRunner: Send + Sync + 'static {
-    fn run_command(
-        &self,
-        program: &str,
-        args: &[String],
-        control: Option<&OperationControl>,
-    ) -> Result<CommandRunOutcome, String>;
-
-    fn run_command_streaming(
-        &self,
-        program: &str,
-        args: &[String],
-        on_line: &dyn Fn(&str),
-        control: Option<&OperationControl>,
-    ) -> Result<CommandRunOutcome, String>;
-}
+use control::{finish_cancelled_child, try_graceful_terminate, SKIP_GRACEFUL_TERMINATE};
+#[cfg(test)]
+use run::{completed_or_cancelled_after_pipes, join_pipe_readers};
+#[cfg(test)]
+use std::process::Command;
+#[cfg(test)]
+use std::thread;
+#[cfg(test)]
+use stream::collect_lossy_lines;
 
 #[cfg(test)]
 mod tests {
@@ -633,6 +125,131 @@ mod tests {
         let mut lines = Vec::new();
         for_each_lossy_line(std::io::Cursor::new(b"" as &[u8]), |l| lines.push(l));
         assert!(lines.is_empty());
+    }
+
+    struct ChunkedReader<'a> {
+        bytes: &'a [u8],
+        chunk_len: usize,
+        position: usize,
+    }
+
+    impl std::io::Read for ChunkedReader<'_> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            if self.position == self.bytes.len() {
+                return Ok(0);
+            }
+            let len = self
+                .chunk_len
+                .min(output.len())
+                .min(self.bytes.len() - self.position);
+            output[..len].copy_from_slice(&self.bytes[self.position..self.position + len]);
+            self.position += len;
+            Ok(len)
+        }
+    }
+
+    #[test]
+    fn lossy_lines_strip_crlf_across_reader_chunks() {
+        let mut lines = Vec::new();
+        let reader = ChunkedReader {
+            bytes: b"abc\r\ndef",
+            chunk_len: 4,
+            position: 0,
+        };
+        for_each_lossy_line_ref(reader, |line| lines.push(line.to_string()));
+        assert_eq!(lines, ["abc", "def"]);
+    }
+
+    struct InterruptedOnceReader<'a> {
+        bytes: &'a [u8],
+        interrupted: bool,
+    }
+
+    impl std::io::Read for InterruptedOnceReader<'_> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "interrupted",
+                ));
+            }
+            let len = output.len().min(self.bytes.len());
+            output[..len].copy_from_slice(&self.bytes[..len]);
+            self.bytes = &self.bytes[len..];
+            Ok(len)
+        }
+    }
+
+    #[test]
+    fn lossy_lines_retry_interrupted_reads() {
+        let mut lines = Vec::new();
+        let reader = InterruptedOnceReader {
+            bytes: b"after interrupt\n",
+            interrupted: false,
+        };
+        for_each_lossy_line_ref(reader, |line| lines.push(line.to_string()));
+        assert_eq!(lines, ["after interrupt"]);
+    }
+
+    #[test]
+    fn collect_lossy_lines_preserves_empty_line_positions() {
+        let bytes: &[u8] = b"\nabc\n\nlast";
+        assert_eq!(
+            collect_lossy_lines(std::io::Cursor::new(bytes)),
+            "\nabc\n\nlast"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn collected_output_matches_legacy_line_joining() {
+        let out = as_completed(
+            run_command_cancellable(
+                "sh",
+                &[
+                    "-c".into(),
+                    r"printf 'ok\r\nafter\n\nlast\r\n'; printf 'err\r\nnext\n' >&2".into(),
+                ],
+                None,
+            )
+            .expect("spawn"),
+        )
+        .expect("completed");
+        assert_eq!(out.stdout, "ok\nafter\n\nlast");
+        assert_eq!(out.stderr, "err\nnext");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn streaming_output_matches_legacy_line_joining() {
+        let mut lines = Vec::new();
+        let out = as_completed(
+            run_command_streaming_cancellable(
+                "sh",
+                &["-c".into(), r"printf 'ok\r\nafter\n\nlast\r\n'".into()],
+                |line| lines.push(line.to_string()),
+                None,
+            )
+            .expect("spawn"),
+        )
+        .expect("completed");
+        assert_eq!(out.stdout, "ok\nafter\n\nlast");
+        assert_eq!(lines, ["ok", "after", "", "last"]);
+
+        let mut err_lines = Vec::new();
+        let err_out = as_completed(
+            run_command_streaming_cancellable(
+                "sh",
+                &["-c".into(), r"printf 'err\r\nnext\n' >&2".into()],
+                |line| err_lines.push(line.to_string()),
+                None,
+            )
+            .expect("spawn"),
+        )
+        .expect("completed");
+        assert_eq!(err_out.stderr, "err\nnext");
+        assert_eq!(err_lines, ["err", "next"]);
     }
 
     #[test]
@@ -1058,7 +675,7 @@ mod tests {
 
         let mut child = Command::new("true").spawn().unwrap();
         child.wait().expect("wait");
-        assert!(try_graceful_terminate(&mut child).is_err());
+        assert!(try_graceful_terminate(&child).is_err());
     }
 
     #[test]

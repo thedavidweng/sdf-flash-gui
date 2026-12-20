@@ -1,418 +1,24 @@
-use crate::command::{self, Backend, Command, Operation, Plan, PlanError, PlanRequest};
-use crate::drive::{self, DriveIdentity, DriveSafety};
-use crate::process::{CommandOutput, CommandRunOutcome, OperationControl, ProcessRunner};
-use crate::process_runner::NativeRunner;
+mod exec;
+mod plan;
 
-// ── Confirmation ───────────────────────────────────────────────────
+pub use exec::{
+    execute_command, execute_command_with, probe_drive, probe_drive_with, probe_from_output,
+    run_dump, run_list_backend_with, run_streaming_with, BackendOpError, FlashSession,
+    FlashSessionRequest, ProbeResult,
+};
+pub use plan::{
+    parse_progress_percent, plan_read, prepare_firmware_op, resolve_recovery_token,
+    FirmwareOpRequest, FlashConfirm, PreparedFirmwareOp,
+};
 
-/// How the user confirmed a destructive firmware write/recover.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FlashConfirm {
-    /// Dry-run / not confirmed.
-    None,
-    /// CLI `--confirm`: treated as typing the required `FLASH <device>` string.
-    Flag,
-    /// GUI typed confirmation string.
-    Typed(String),
-}
-
-impl FlashConfirm {
-    pub fn is_confirmed(&self, device: &str) -> bool {
-        match self {
-            Self::None => false,
-            Self::Flag => true,
-            Self::Typed(s) => command::confirmation_matches(device, s),
-        }
-    }
-
-    pub fn plan_confirmation(&self, device: &str) -> String {
-        match self {
-            Self::None => String::new(),
-            Self::Flag => command::required_flash_confirmation(device),
-            Self::Typed(s) => s.clone(),
-        }
-    }
-}
-
-// ── Backend outcome ────────────────────────────────────────────────
-
-/// Failure modes shared by every cancellable backend operation (probe, list,
-/// streaming write/read, execute).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackendOpError {
-    Failed(String),
-    Cancelled,
-    NeedsForceKill,
-}
-
-impl std::fmt::Display for BackendOpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Failed(msg) => write!(f, "{msg}"),
-            Self::Cancelled => write!(f, "operation cancelled"),
-            Self::NeedsForceKill => write!(f, "backend did not stop; force kill required"),
-        }
-    }
-}
-
-/// Map a [`ProcessRunner`] outcome to the shared [`BackendOpError`] contract:
-/// the `Cancelled`, `NeedsForceKill`, and spawn-error arms are uniform across
-/// every backend operation; only the `Completed` arm is operation-specific.
-fn map_run_outcome<T>(
-    outcome: Result<CommandRunOutcome, String>,
-    on_completed: impl FnOnce(CommandOutput) -> Result<T, BackendOpError>,
-) -> Result<T, BackendOpError> {
-    match outcome {
-        Ok(CommandRunOutcome::Completed(out)) => on_completed(out),
-        Ok(CommandRunOutcome::Cancelled) => Err(BackendOpError::Cancelled),
-        Ok(CommandRunOutcome::NeedsForceKill) => Err(BackendOpError::NeedsForceKill),
-        Err(e) => Err(BackendOpError::Failed(e)),
-    }
-}
-
-// ── Probe ──────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-pub struct ProbeResult {
-    pub safety: DriveSafety,
-    pub identity: DriveIdentity,
-    pub output: String,
-}
-
-/// Build a [`ProbeResult`] from tool output (no process I/O).
-pub fn probe_from_output(device: &str, output: &str) -> ProbeResult {
-    let drive::ProbeInterpretation { safety, identity } = drive::interpret_info(device, output);
-    ProbeResult {
-        safety,
-        identity,
-        output: output.to_string(),
-    }
-}
-
-/// Probe a drive via the process runner seam (shared by CLI and GUI).
-pub fn probe_drive_with(
-    backend: Backend,
-    tool_path: &str,
-    device: &str,
-    runner: &dyn ProcessRunner,
-    control: Option<&OperationControl>,
-) -> Result<ProbeResult, BackendOpError> {
-    let cmd = command::plan_drive_info(backend, tool_path, device);
-    map_run_outcome(
-        runner.run_command(&cmd.program, &cmd.args, control),
-        |out| {
-            let combined = out.combined();
-            if !out.success() {
-                return Err(BackendOpError::Failed(if combined.is_empty() {
-                    "probe command failed".into()
-                } else {
-                    combined
-                }));
-            }
-            Ok(probe_from_output(device, &combined))
-        },
-    )
-}
-
-/// Convenience probe using the native process runner (CLI / tests).
-pub fn probe_drive(backend: Backend, tool_path: &str, device: &str) -> Result<ProbeResult, String> {
-    probe_drive_with(backend, tool_path, device, &NativeRunner, None)
-        .map_err(|e| format!("cannot probe drive: {e}"))
-}
-
-// ── Plan helpers (read / dump / list) ──────────────────────────────
-
-/// Plan a firmware dump (read) operation.
-pub fn plan_read(
-    backend: Backend,
-    tool_path: &str,
-    sdf_path: &str,
-    device: &str,
-    output_dir: &str,
-    drive_is_mt1959: bool,
-) -> Result<Plan, String> {
-    command::plan_command(PlanRequest {
-        backend,
-        tool_path: tool_path.to_string(),
-        sdf_path: sdf_path.to_string(),
-        drive: device.to_string(),
-        drive_is_mt1959,
-        confirmation: String::new(),
-        operation: Operation::Read {
-            output_dir: output_dir.to_string(),
-        },
-    })
-    .map_err(|e| format!("cannot plan dump: {e}"))
-}
-
-pub fn run_dump(
-    backend: Backend,
-    tool_path: &str,
-    sdf_path: &str,
-    device: &str,
-    output_dir: &str,
-) -> Result<(), String> {
-    let plan = plan_read(backend, tool_path, sdf_path, device, output_dir, true)?;
-    execute_command(&plan.command)
-}
-
-/// List drives via backend `-l`, using the shared process runner seam.
-pub fn run_list_backend_with(
-    backend: Backend,
-    tool_path: &str,
-    runner: &dyn ProcessRunner,
-    control: Option<&OperationControl>,
-) -> Result<CommandOutput, BackendOpError> {
-    let cmd = command::plan_drive_list(backend, tool_path);
-    map_run_outcome(
-        runner.run_command(&cmd.program, &cmd.args, control),
-        |out| {
-            if out.success() {
-                Ok(out)
-            } else {
-                Err(BackendOpError::Failed(out.combined()))
-            }
-        },
-    )
-}
-
-pub fn execute_command(cmd: &Command) -> Result<(), String> {
-    execute_command_with(&NativeRunner, cmd).map_err(|e| e.to_string())
-}
-
-pub fn execute_command_with(
-    runner: &dyn ProcessRunner,
-    cmd: &Command,
-) -> Result<(), BackendOpError> {
-    map_run_outcome(runner.run_command(&cmd.program, &cmd.args, None), |out| {
-        if out.success() {
-            Ok(())
-        } else {
-            Err(BackendOpError::Failed(out.combined()))
-        }
-    })
-}
-
-/// Run a planned command with per-line streaming via the process runner seam.
-pub fn run_streaming_with(
-    cmd: &Command,
-    runner: &dyn ProcessRunner,
-    on_line: &dyn Fn(&str),
-    control: Option<&OperationControl>,
-) -> Result<CommandOutput, BackendOpError> {
-    map_run_outcome(
-        runner.run_command_streaming(&cmd.program, &cmd.args, on_line, control),
-        Ok,
-    )
-}
-
-/// Extract a 0–100 progress value from a tool output line (MakeMKV PRGV, `NN%`, etc.).
-pub fn parse_progress_percent(line: &str) -> Option<f32> {
-    let line = line.trim();
-
-    if let Some(rest) = line.strip_prefix("PRGV:") {
-        let mut parts = rest.split(',');
-        let current: f32 = parts.next()?.parse().ok()?;
-        let total: f32 = parts.next()?.parse().ok()?;
-        if total > 0.0 {
-            return Some((current / total * 100.0).clamp(0.0, 100.0));
-        }
-    }
-
-    if let Some(idx) = line.rfind('%') {
-        let before = &line[..idx];
-        let start = before
-            .rfind(|c: char| !c.is_ascii_digit())
-            .map_or(0, |i| i + 1);
-        if let Ok(n) = before[start..].parse::<f32>() {
-            return Some(n.clamp(0.0, 100.0));
-        }
-    }
-
-    None
-}
-
-// ── Firmware operation (write / recover) — no re-probe ─────────────
-
-/// Inputs for planning a write/recover after identity is known.
-/// Used by both GUI (pre-probed) and [`FlashSession::prepare`] (after probe).
-#[derive(Debug)]
-pub struct FirmwareOpRequest<'a> {
-    pub backend: Backend,
-    pub tool_path: &'a str,
-    pub sdf_path: &'a str,
-    pub device: &'a str,
-    pub drive_is_mt1959: bool,
-    pub firmware_path: &'a str,
-    pub encrypted: bool,
-    pub include_boot_loader: bool,
-    pub recover: bool,
-    pub wrong_firmware: Option<&'a str>,
-    pub recovery_token: Option<&'a str>,
-    pub confirm: FlashConfirm,
-}
-
-#[derive(Debug)]
-pub struct PreparedFirmwareOp {
-    pub plan: Option<Plan>,
-    pub would_execute: bool,
-}
-
-/// Shared write/recover planning through [`command::plan_command`], the single
-/// source of plan gates.
-///
-/// Every gate runs even when unconfirmed, so a dry-run validates the full
-/// request; a missing confirmation alone yields `plan: None`.
-pub fn prepare_firmware_op(req: FirmwareOpRequest<'_>) -> Result<PreparedFirmwareOp, String> {
-    let would_execute = req.confirm.is_confirmed(req.device);
-
-    let operation = if req.recover {
-        let token = resolve_recovery_token(req.wrong_firmware, req.recovery_token)?;
-        Operation::Recover {
-            firmware_path: req.firmware_path.to_string(),
-            recovery_boot_token: token,
-        }
-    } else {
-        Operation::Write {
-            firmware_path: req.firmware_path.to_string(),
-            encrypted: req.encrypted,
-            include_boot_loader: req.include_boot_loader,
-        }
-    };
-
-    match command::plan_command(PlanRequest {
-        backend: req.backend,
-        tool_path: req.tool_path.to_string(),
-        sdf_path: req.sdf_path.to_string(),
-        drive: req.device.to_string(),
-        drive_is_mt1959: req.drive_is_mt1959,
-        confirmation: req.confirm.plan_confirmation(req.device),
-        operation,
-    }) {
-        Ok(plan) => Ok(PreparedFirmwareOp {
-            plan: Some(plan),
-            would_execute,
-        }),
-        Err(PlanError::ConfirmationMismatch { .. }) if !would_execute => Ok(PreparedFirmwareOp {
-            plan: None,
-            would_execute: false,
-        }),
-        Err(e) => Err(plan_error_string(e)),
-    }
-}
-
-// ── Full session (probe + prepare) — CLI and full GUI execute ──────
-
-#[derive(Debug)]
-pub struct FlashSessionRequest<'a> {
-    pub backend: Backend,
-    pub tool_path: &'a str,
-    pub sdf_path: &'a str,
-    pub device: &'a str,
-    pub firmware_path: &'a str,
-    pub encrypted: bool,
-    pub include_boot_loader: bool,
-    pub recover: bool,
-    pub wrong_firmware: Option<&'a str>,
-    pub recovery_token: Option<&'a str>,
-    pub confirm: FlashConfirm,
-}
-
-#[derive(Debug)]
-pub struct FlashSession {
-    pub probe: ProbeResult,
-    pub plan: Option<Plan>,
-    pub would_execute: bool,
-}
-
-impl FlashSession {
-    pub fn prepare(req: FlashSessionRequest<'_>) -> Result<Self, String> {
-        Self::prepare_with(req, &NativeRunner, None)
-    }
-
-    pub fn prepare_with(
-        req: FlashSessionRequest<'_>,
-        runner: &dyn ProcessRunner,
-        control: Option<&OperationControl>,
-    ) -> Result<Self, String> {
-        let probe = probe_drive_with(req.backend, req.tool_path, req.device, runner, control)
-            .map_err(|e| e.to_string())?;
-
-        let encrypted =
-            req.encrypted || detect_encrypted_write(&probe.safety, req.firmware_path, req.recover);
-
-        let prepared = prepare_firmware_op(FirmwareOpRequest {
-            backend: req.backend,
-            tool_path: req.tool_path,
-            sdf_path: req.sdf_path,
-            device: req.device,
-            drive_is_mt1959: probe.safety.mt1959,
-            firmware_path: req.firmware_path,
-            encrypted,
-            include_boot_loader: req.include_boot_loader,
-            recover: req.recover,
-            wrong_firmware: req.wrong_firmware,
-            recovery_token: req.recovery_token,
-            confirm: req.confirm,
-        })?;
-
-        Ok(Self {
-            probe,
-            plan: prepared.plan,
-            would_execute: prepared.would_execute,
-        })
-    }
-
-    pub fn execute(&self) -> Result<(), String> {
-        self.execute_with(&NativeRunner)
-    }
-
-    pub fn execute_with(&self, runner: &dyn ProcessRunner) -> Result<(), String> {
-        let plan = self.plan.as_ref().ok_or("no plan to execute")?;
-        execute_command_with(runner, &plan.command).map_err(|e| e.to_string())
-    }
-}
-
-fn plan_error_string(e: PlanError) -> String {
-    format!("cannot plan flash: {e}")
-}
-
-/// Best-effort encrypted-write detection for the probe-then-plan path: the
-/// drive's probed firmware state OR the firmware file's own encryption
-/// resolved by [`firmware_db::identify`]. An unreadable or oversized file
-/// detects nothing.
-fn detect_encrypted_write(safety: &DriveSafety, firmware_path: &str, recover: bool) -> bool {
-    if recover {
-        return false;
-    }
-    if safety.encrypted_firmware {
-        return true;
-    }
-    let firmware_file_encrypted = std::fs::metadata(firmware_path)
-        .ok()
-        .filter(|meta| meta.len() <= crate::firmware_db::MAX_FIRMWARE_BYTES)
-        .and_then(|_| std::fs::read(firmware_path).ok())
-        .and_then(|data| crate::firmware_db::identify(&data).encrypted);
-    crate::firmware_db::encrypted_write_required(safety.encrypted_firmware, firmware_file_encrypted)
-}
-
-/// Resolve recovery boot token from either explicit value or by extracting from a firmware file.
-pub fn resolve_recovery_token(
-    wrong_firmware_path: Option<&str>,
-    explicit_token: Option<&str>,
-) -> Result<String, String> {
-    if let Some(token) = explicit_token {
-        return Ok(token.to_string());
-    }
-    if let Some(path) = wrong_firmware_path {
-        let data =
-            std::fs::read(path).map_err(|e| format!("cannot read wrong firmware {path}: {e}"))?;
-        command::extract_recovery_boot_token(&data)
-            .map_err(|e| format!("cannot extract recovery boot token: {e}"))
-    } else {
-        Err("--recover requires either --recovery-token or --wrong-firmware".to_string())
-    }
-}
+#[cfg(test)]
+use crate::command::{self, PlanError};
+#[cfg(test)]
+use crate::process::ProcessRunner;
+#[cfg(test)]
+use exec::map_run_outcome;
+#[cfg(test)]
+use plan::{detect_encrypted_write, plan_error_string};
 
 #[cfg(test)]
 mod tests {
@@ -462,7 +68,7 @@ mod tests {
 
     #[test]
     fn probe_drive_parses_mock_output() {
-        let runner = stdout_runner(
+        let runner = FakeRunner::stdout(
             "Drive platform: MT1959\nVendor: HL-DT-ST\nProduct: BU40N\nRevision: 1.03\n",
         );
         let probe = probe_drive_with(
@@ -479,22 +85,40 @@ mod tests {
     }
 
     #[test]
-    fn probe_drive_native_wrapper_maps_spawn_error() {
-        let err = probe_drive(
+    fn native_wrappers_map_spawn_errors() {
+        let err = expect_error_string(probe_drive(
             crate::command::Backend::SdfTool,
             "/nonexistent/sdftool_coverage_probe_xyz",
             "/dev/sr0",
-        )
-        .unwrap_err();
+        ));
         assert!(
             err.contains("cannot probe") || err.contains("failed"),
             "err={err}"
         );
+
+        let out_dir =
+            std::env::temp_dir().join(format!("sdf_flash_dump_err_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let err = expect_error_string(run_dump(
+            crate::command::Backend::SdfTool,
+            "/nonexistent/sdftool_coverage_dump_xyz",
+            "",
+            "/dev/sr0",
+            &out_dir.to_string_lossy(),
+        ));
+        let _ = std::fs::remove_dir_all(&out_dir);
+        assert!(err.contains("failed") || !err.is_empty(), "err={err}");
+
+        let cmd = crate::command::Command {
+            program: "definitely_not_a_real_command_xyz_12345".into(),
+            args: vec![],
+        };
+        assert!(!expect_error_string(execute_command(&cmd)).is_empty());
     }
 
     #[test]
     fn run_list_backend_success() {
-        let runner = stdout_runner("0:/dev/sr0 HL-DT-ST BU40N 1.03\n");
+        let runner = FakeRunner::stdout("0:/dev/sr0 HL-DT-ST BU40N 1.03\n");
         let out = run_list_backend_with(
             crate::command::Backend::SdfTool,
             "/mock/sdftool",
@@ -507,7 +131,7 @@ mod tests {
 
     #[test]
     fn run_dump_with_mock_tool() {
-        let runner = stdout_runner("");
+        let runner = FakeRunner::stdout("");
         let out_dir = std::env::temp_dir().join(format!(
             "sdf_flash_dump_{}",
             std::time::SystemTime::now()
@@ -527,23 +151,6 @@ mod tests {
         .expect("plan dump");
         execute_command_with(&runner, &plan.command).expect("dump");
         let _ = std::fs::remove_dir_all(&out_dir);
-    }
-
-    #[test]
-    fn run_dump_native_wrapper_maps_spawn_error() {
-        let out_dir =
-            std::env::temp_dir().join(format!("sdf_flash_dump_err_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&out_dir);
-        let err = run_dump(
-            crate::command::Backend::SdfTool,
-            "/nonexistent/sdftool_coverage_dump_xyz",
-            "",
-            "/dev/sr0",
-            &out_dir.to_string_lossy(),
-        )
-        .unwrap_err();
-        let _ = std::fs::remove_dir_all(&out_dir);
-        assert!(err.contains("failed") || !err.is_empty(), "err={err}");
     }
 
     #[test]
@@ -596,7 +203,7 @@ mod tests {
 
     #[test]
     fn flash_session_prepare_rejects_encrypted_and_bootloader() {
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let err = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -644,12 +251,22 @@ mod tests {
         );
     }
 
-    fn stdout_runner(stdout: &str) -> FakeRunner {
-        FakeRunner::stdout(stdout)
-    }
-
     fn mt1959_probe_stdout() -> &'static str {
         "Drive platform: MT1959\nVendor: HL-DT-ST\nProduct: BU40N\nRevision: 1.03\n"
+    }
+
+    fn assert_cancel_and_force_kill<T>(run: impl Fn(&FakeRunner) -> Result<T, BackendOpError>) {
+        let cancelled = FakeRunner::cancelled();
+        assert!(matches!(run(&cancelled), Err(BackendOpError::Cancelled)));
+        let force = FakeRunner::needs_force_kill();
+        assert!(matches!(run(&force), Err(BackendOpError::NeedsForceKill)));
+    }
+
+    fn expect_error_string<T>(result: Result<T, String>) -> String {
+        match result {
+            Ok(_) => panic!("expected error"),
+            Err(err) => err,
+        }
     }
 
     #[test]
@@ -668,28 +285,15 @@ mod tests {
 
     #[test]
     fn probe_drive_with_cancelled_and_force_kill() {
-        let cancelled = FakeRunner::cancelled();
-        assert!(matches!(
+        assert_cancel_and_force_kill(|runner| {
             probe_drive_with(
                 crate::command::Backend::SdfTool,
                 "/usr/bin/sdftool",
                 "/dev/sr0",
-                &cancelled,
+                runner,
                 None,
-            ),
-            Err(BackendOpError::Cancelled)
-        ));
-        let force = FakeRunner::needs_force_kill();
-        assert!(matches!(
-            probe_drive_with(
-                crate::command::Backend::SdfTool,
-                "/usr/bin/sdftool",
-                "/dev/sr0",
-                &force,
-                None,
-            ),
-            Err(BackendOpError::NeedsForceKill)
-        ));
+            )
+        });
     }
 
     #[test]
@@ -698,16 +302,7 @@ mod tests {
             program: "echo".into(),
             args: vec![],
         };
-        let cancelled = FakeRunner::cancelled();
-        assert!(execute_command_with(&cancelled, &cmd)
-            .unwrap_err()
-            .to_string()
-            .contains("cancelled"));
-        let force = FakeRunner::needs_force_kill();
-        assert!(execute_command_with(&force, &cmd)
-            .unwrap_err()
-            .to_string()
-            .contains("force kill"));
+        assert_cancel_and_force_kill(|runner| execute_command_with(runner, &cmd));
         let failed = FakeRunner::exit(1, "nope", "");
         assert_eq!(
             execute_command_with(&failed, &cmd).unwrap_err().to_string(),
@@ -717,26 +312,14 @@ mod tests {
 
     #[test]
     fn run_list_backend_with_typed_errors() {
-        let cancelled = FakeRunner::cancelled();
-        assert!(matches!(
+        assert_cancel_and_force_kill(|runner| {
             run_list_backend_with(
                 crate::command::Backend::SdfTool,
                 "/usr/bin/sdftool",
-                &cancelled,
+                runner,
                 None,
-            ),
-            Err(BackendOpError::Cancelled)
-        ));
-        let force = FakeRunner::needs_force_kill();
-        assert!(matches!(
-            run_list_backend_with(
-                crate::command::Backend::SdfTool,
-                "/usr/bin/sdftool",
-                &force,
-                None,
-            ),
-            Err(BackendOpError::NeedsForceKill)
-        ));
+            )
+        });
         let spawn_err = FakeRunner::spawn_error("boom");
         assert!(matches!(
             run_list_backend_with(
@@ -920,7 +503,7 @@ mod tests {
 
     #[test]
     fn flash_session_prepare_respects_confirm() {
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -946,7 +529,7 @@ mod tests {
 
     #[test]
     fn flash_session_prepare_rejects_non_mt1959() {
-        let runner = stdout_runner("Vendor: Old\nProduct: Drive\n");
+        let runner = FakeRunner::stdout("Vendor: Old\nProduct: Drive\n");
         let err = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -980,7 +563,7 @@ mod tests {
     #[test]
     fn flash_session_detects_encrypted_firmware_file() {
         let fw = temp_firmware_file("file_enc", b"212005070917");
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -1006,7 +589,7 @@ mod tests {
 
     #[test]
     fn flash_session_detects_encrypted_drive_from_probe() {
-        let runner = stdout_runner(
+        let runner = FakeRunner::stdout(
             "Drive platform: MT1959\nfirmware 212005070917\nVendor: HL-DT-ST\nProduct: BU40N\n",
         );
         let session = FlashSession::prepare_with(
@@ -1034,7 +617,7 @@ mod tests {
 
     #[test]
     fn flash_session_unreadable_firmware_stays_plain() {
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -1067,7 +650,7 @@ mod tests {
         f.set_len(crate::firmware_db::MAX_FIRMWARE_BYTES + 1)
             .unwrap();
         drop(f);
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -1094,7 +677,7 @@ mod tests {
     #[test]
     fn flash_session_encrypted_file_conflicts_with_bootloader() {
         let fw = temp_firmware_file("file_enc_boot", b"212005070917");
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let err = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -1131,15 +714,6 @@ mod tests {
         assert!(matches!(err, BackendOpError::Failed(_)));
     }
 
-    #[test]
-    fn execute_command_spawn_error() {
-        let cmd = crate::command::Command {
-            program: "definitely_not_a_real_command_xyz_12345".into(),
-            args: vec![],
-        };
-        assert!(execute_command(&cmd).is_err());
-    }
-
     fn test_safety(encrypted_firmware: bool) -> crate::drive::DriveSafety {
         crate::drive::DriveSafety {
             mt1959: true,
@@ -1154,23 +728,14 @@ mod tests {
 
     #[test]
     fn map_run_outcome_maps_terminal_outcomes() {
-        let cancelled = FakeRunner::cancelled();
         let cmd = crate::command::Command {
             program: "echo".into(),
             args: vec![],
         };
-        let outcome = cancelled.run_command(&cmd.program, &cmd.args, None);
-        assert!(matches!(
-            map_run_outcome(outcome, |_| Ok(())),
-            Err(BackendOpError::Cancelled)
-        ));
-
-        let force = FakeRunner::needs_force_kill();
-        let outcome = force.run_command(&cmd.program, &cmd.args, None);
-        assert!(matches!(
-            map_run_outcome(outcome, |_| Ok(())),
-            Err(BackendOpError::NeedsForceKill)
-        ));
+        assert_cancel_and_force_kill(|runner| {
+            let outcome = runner.run_command(&cmd.program, &cmd.args, None);
+            map_run_outcome(outcome, |_| Ok(()))
+        });
 
         let failed = FakeRunner::exit(3, "out", "err");
         let outcome = failed.run_command(&cmd.program, &cmd.args, None);
@@ -1211,7 +776,7 @@ mod tests {
 
     #[test]
     fn flash_session_prepare_recover_operation() {
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
@@ -1236,7 +801,7 @@ mod tests {
 
     #[test]
     fn flash_session_execute_with_plan() {
-        let runner = stdout_runner(mt1959_probe_stdout());
+        let runner = FakeRunner::stdout(mt1959_probe_stdout());
         let session = FlashSession::prepare_with(
             FlashSessionRequest {
                 backend: crate::command::Backend::SdfTool,
