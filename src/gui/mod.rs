@@ -12,13 +12,17 @@ pub use crate::drive::find_sdf_bin;
 use eframe::egui;
 
 use file_dialog::NativeDialog;
-use state::{AppState, PersistedSettings, StopDialog, SETTINGS_STORAGE_KEY};
+#[doc(hidden)]
+pub use state::AppState;
+use state::{PersistedSettings, StopDialog, SETTINGS_STORAGE_KEY};
 use views::{
     handle_global_shortcuts, show_about_window, show_flash_failure_dialog, show_force_kill_dialog,
     show_main_ui, show_quit_confirmation_dialog, show_settings_window,
     show_stop_confirmation_dialog,
 };
-use workers::{spawn_list_drives, spawn_probe, WorkerMsg};
+#[doc(hidden)]
+pub use workers::{drain_worker_messages, StreamEvent, WorkerMsg};
+use workers::{spawn_list_drives, spawn_probe};
 
 #[cfg(not(target_arch = "wasm32"))]
 const WINDOW_WIDTH: f32 = 480.0;

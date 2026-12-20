@@ -84,11 +84,6 @@ fn evaluate_rules(input: &StartGateInput<'_>) -> Option<StartBlock> {
     if !input.has_drive {
         return Some(StartBlock::NoDrive);
     }
-    if !input.drive_mt1959 {
-        return Some(StartBlock::NotMt1959 {
-            is_mt1939: input.drive_mt1939,
-        });
-    }
     if input.system_access {
         if let Err(e) = validate_tool_path(input.tool_path, input.backend, input.lang) {
             return Some(StartBlock::InvalidToolPath(e));
@@ -101,7 +96,12 @@ fn evaluate_rules(input: &StartGateInput<'_>) -> Option<StartBlock> {
         return Some(StartBlock::CrossFlashNotConfirmed);
     }
     match input.mode {
-        StartMode::Read => None,
+        StartMode::Read => plan_block(
+            input,
+            Operation::Read {
+                output_dir: String::new(),
+            },
+        ),
         StartMode::Write => {
             if !input.has_firmware_data {
                 return Some(StartBlock::NoFirmware);

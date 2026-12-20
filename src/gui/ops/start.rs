@@ -61,35 +61,37 @@ fn start_gate_input(state: &AppState) -> crate::gui::start_gate::StartGateInput<
     }
 }
 
-/// Localized reason Start is disabled, or empty if start is allowed.
-pub fn start_disabled_reason(state: &AppState) -> String {
-    use crate::gui::start_gate::{evaluate, StartBlock};
-    let lang = state.chrome.resolved_lang;
-    match evaluate(&start_gate_input(state)) {
-        None => String::new(),
-        Some(StartBlock::Busy) => t(L10nKey::ReasonBusy, lang).to_string(),
-        Some(StartBlock::Probing) => t(L10nKey::ReasonProbing, lang).to_string(),
-        Some(StartBlock::NoDrive) => t(L10nKey::ReasonNoDrive, lang).to_string(),
-        Some(StartBlock::NotMt1959 { is_mt1939: true }) => {
+fn localized_start_block(block: crate::gui::start_gate::StartBlock, lang: Language) -> String {
+    use crate::gui::start_gate::StartBlock;
+    match block {
+        StartBlock::Busy => t(L10nKey::ReasonBusy, lang).to_string(),
+        StartBlock::Probing => t(L10nKey::ReasonProbing, lang).to_string(),
+        StartBlock::NoDrive => t(L10nKey::ReasonNoDrive, lang).to_string(),
+        StartBlock::NotMt1959 { is_mt1939: true } => {
             t(L10nKey::ReasonMt1939NotCompatible, lang).to_string()
         }
-        Some(StartBlock::NotMt1959 { is_mt1939: false }) => {
-            t(L10nKey::ReasonNotMt1959, lang).to_string()
-        }
-        Some(StartBlock::InvalidToolPath(ref e)) => {
+        StartBlock::NotMt1959 { is_mt1939: false } => t(L10nKey::ReasonNotMt1959, lang).to_string(),
+        StartBlock::InvalidToolPath(ref e) => {
             t_with_args(L10nKey::ReasonInvalidToolPath, lang, &[("error", e)])
         }
-        Some(StartBlock::InvalidSdfPath(ref e)) => {
+        StartBlock::InvalidSdfPath(ref e) => {
             t_with_args(L10nKey::ReasonInvalidSdfPath, lang, &[("error", e)])
         }
-        Some(StartBlock::NoFirmware) => t(L10nKey::ReasonNoFirmware, lang).to_string(),
-        Some(StartBlock::WriteModeConflict) => t(L10nKey::ReasonConflict, lang).to_string(),
-        Some(StartBlock::CrossFlashNotConfirmed) => {
+        StartBlock::NoFirmware => t(L10nKey::ReasonNoFirmware, lang).to_string(),
+        StartBlock::WriteModeConflict => t(L10nKey::ReasonConflict, lang).to_string(),
+        StartBlock::CrossFlashNotConfirmed => {
             t(L10nKey::ReasonCrossFlashNotConfirmed, lang).to_string()
         }
-        Some(StartBlock::NeedConfirmation) => t(L10nKey::ReasonEnterToken, lang).to_string(),
-        Some(StartBlock::WebDemo) => t(L10nKey::ReasonWebDemo, lang).to_string(),
+        StartBlock::NeedConfirmation => t(L10nKey::ReasonEnterToken, lang).to_string(),
+        StartBlock::WebDemo => t(L10nKey::ReasonWebDemo, lang).to_string(),
     }
+}
+
+/// Localized reason Start is disabled, or empty if start is allowed.
+pub fn start_disabled_reason(state: &AppState) -> String {
+    crate::gui::start_gate::evaluate(&start_gate_input(state)).map_or_else(String::new, |block| {
+        localized_start_block(block, state.chrome.resolved_lang)
+    })
 }
 
 /// Whether the host can reach files, processes, and drives (false in the web demo).
@@ -132,6 +134,10 @@ pub fn execute_start(
     runner: &std::sync::Arc<dyn ProcessRunner>,
 ) {
     let lang = state.chrome.resolved_lang;
+    if let Some(block) = crate::gui::start_gate::evaluate(&start_gate_input(state)) {
+        state.log(&localized_start_block(block, lang));
+        return;
+    }
 
     match state.operation_mode {
         OperationMode::Read => {
@@ -163,9 +169,6 @@ pub fn execute_start(
                 return;
             };
             let recover = matches!(state.operation_mode, OperationMode::Recover);
-            if !recover && state.flash.firmware_data.is_none() {
-                return;
-            }
             let confirm = orchestration::FlashConfirm::Typed(state.flash.confirmation.clone());
 
             let prepared =
@@ -212,5 +215,744 @@ pub fn execute_start(
             let control = state.begin_operation(status);
             spawn_streaming_command(worker_tx, plan.command, status, runner, lang, control);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::ops::testkit::*;
+
+    #[test]
+    fn backend_configured_empty_path() {
+        let state = AppState::new_no_backend();
+        assert!(!backend_configured(&state));
+    }
+
+    #[test]
+    fn can_start_no_drive() {
+        let mut state = AppState::new_no_backend();
+        state.drive.selected_drive = None;
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_busy() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.runtime.busy = true;
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_probing() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.runtime.probing = true;
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_not_mt1959() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = false;
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_read_mode_valid() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        let temp_dir = std::env::temp_dir().join("sdf_flash_test_ops");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let tool = temp_dir.join("sdftool_test");
+        std::fs::write(&tool, b"").unwrap();
+        state.config.tool_path = tool.to_string_lossy().to_string();
+        state.config.sdf_path = String::new();
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn can_start_write_no_firmware() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = None;
+        state.flash.firmware_path = String::new();
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_write_conflicting_modes() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.encrypted_write = true;
+        state.flash.include_boot_loader = true;
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_recover_no_token() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.recovery_token = String::new();
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_recover_wrong_confirmation() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.recovery_token = "ABCDEFGHIJKLMNOP".into();
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.confirmation = "WRONG".into();
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn start_disabled_reason_busy() {
+        let mut state = AppState::new_no_backend();
+        state.runtime.busy = true;
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("progress"));
+    }
+
+    #[test]
+    fn start_disabled_reason_probing() {
+        let mut state = AppState::new_no_backend();
+        state.runtime.probing = true;
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("Probing"));
+    }
+
+    #[test]
+    fn start_disabled_reason_no_drive() {
+        let mut state = AppState::new_no_backend();
+        state.drive.selected_drive = None;
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("drive"));
+    }
+
+    #[test]
+    fn start_disabled_reason_not_mt1959() {
+        let (mut state, temp_dir) = state_with_valid_paths("reason_not_mt1959");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = false;
+        state.operation_mode = OperationMode::Read;
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("MT1959"));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_write_no_firmware() {
+        let (mut state, temp_dir) = state_with_valid_paths("nofw");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = None;
+        let reason = start_disabled_reason(&state);
+        assert!(
+            !reason.is_empty(),
+            "reason should not be empty when no firmware"
+        );
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_write_conflict() {
+        let (mut state, temp_dir) = state_with_valid_paths("conflict");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.encrypted_write = true;
+        state.flash.include_boot_loader = true;
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty(), "reason should not be empty");
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_recover() {
+        let (mut state, temp_dir) = state_with_valid_paths("recover");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.recovery_token = String::new();
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty(), "reason should not be empty");
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn on_operation_mode_changed_read() {
+        let mut state = AppState::new_no_backend();
+        state.flash.confirmation = "test".into();
+        on_operation_mode_changed(&mut state, OperationMode::Read);
+        assert!(state.flash.confirmation.is_empty());
+    }
+
+    #[test]
+    fn on_operation_mode_changed_write() {
+        let mut state = AppState::new_no_backend();
+        on_operation_mode_changed(&mut state, OperationMode::Write);
+        assert!(state.flash.confirmation.is_empty());
+        assert!(
+            state.runtime.status_message.contains("firmware"),
+            "got: {}",
+            state.runtime.status_message
+        );
+    }
+
+    #[test]
+    fn on_operation_mode_changed_recover() {
+        let mut state = AppState::new_no_backend();
+        on_operation_mode_changed(&mut state, OperationMode::Recover);
+        assert!(state.flash.pending_recover_browse);
+        assert!(
+            state.runtime.status_message.contains("token"),
+            "got: {}",
+            state.runtime.status_message
+        );
+    }
+
+    #[test]
+    fn can_start_read_no_tool_path() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        state.config.tool_path = String::new();
+        assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn can_start_read_invalid_sdf_path() {
+        let (mut state, temp_dir) = state_with_valid_paths("invaliddf");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        state.config.sdf_path = "/nonexistent/file.txt".into();
+        assert!(!can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_write_validation_fails() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = None;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+    }
+
+    #[test]
+    fn execute_start_write_success_path() {
+        let (mut state, temp_dir) = state_with_valid_paths("exwrite");
+        let data = vec![0u8; 1024];
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(data);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(state.runtime.busy, "log: {}", state.runtime.log_text);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_recover_success_path() {
+        let (mut state, temp_dir) = state_with_valid_paths("exrecover");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.recovery_token = "ABCDEFGHIJKLMNOP".into();
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(state.runtime.busy);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_write_no_drive_selected() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Write;
+        state.drive.selected_drive = None;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+    }
+
+    #[test]
+    fn execute_start_write_unconfirmed_does_not_start() {
+        let (mut state, temp_dir) = state_with_valid_paths("planfail");
+        let data = vec![0u8; 16];
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(data);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.confirmation = "WRONG".into();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_recover_unconfirmed_does_not_start() {
+        let (mut state, temp_dir) = state_with_valid_paths("recplanfail");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.recovery_token = "ABCDEFGHIJKLMNOP".into();
+        state.flash.confirmation = "WRONG".into();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_read_empty() {
+        let (mut state, temp_dir) = state_with_valid_paths("readempty");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        let reason = start_disabled_reason(&state);
+        assert!(
+            reason.is_empty(),
+            "read mode should be startable, got: {reason}"
+        );
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_write_with_firmware() {
+        let (mut state, temp_dir) = state_with_valid_paths("writeok");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty());
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_recover_with_token() {
+        let (mut state, temp_dir) = state_with_valid_paths("recoverok");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.recovery_token = "ABCDEFGHIJKLMNOP".into();
+        state.flash.firmware_path = "fw.bin".into();
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty());
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_write_valid() {
+        let (mut state, temp_dir) = state_with_valid_paths("canwrite");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_write_rejects_empty_firmware_path() {
+        let (mut state, temp_dir) = state_with_valid_paths("emptyfwpath");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 8]);
+        state.flash.firmware_path.clear();
+        assert!(!can_start(&state));
+        assert_eq!(
+            start_disabled_reason(&state),
+            t(L10nKey::ReasonNoFirmware, Language::English)
+        );
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_write_rejects_mode_conflict() {
+        let (mut state, temp_dir) = state_with_valid_paths("modeconflict");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 8]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.encrypted_write = true;
+        state.flash.include_boot_loader = true;
+        assert!(!can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_write_needs_confirmation() {
+        let (mut state, temp_dir) = state_with_valid_paths("nomfconfirm");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 8]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.confirmation.clear();
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty());
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        assert!(start_disabled_reason(&state).is_empty());
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_write_gate_failure_logs_reason() {
+        let (mut state, temp_dir) = state_with_valid_paths("prepfail");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 8]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.encrypted_write = true;
+        state.flash.include_boot_loader = true;
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+        assert!(
+            state.runtime.log_text.contains("conflict"),
+            "log: {}",
+            state.runtime.log_text
+        );
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_recover_valid() {
+        let (mut state, temp_dir) = state_with_valid_paths("canrecover");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.recovery_token = "ABCDEFGHIJKLMNOP".into();
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_invalid_tool_path() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.config.tool_path = "/nonexistent/sdftool".into();
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("Invalid tool path"));
+    }
+
+    #[test]
+    fn start_disabled_reason_invalid_sdf_path() {
+        let (mut state, temp_dir) = state_with_valid_paths("invsdf");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.config.sdf_path = "/nonexistent/sdf.bin".into();
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("Invalid sdf"));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_read_no_drive_selected() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Read;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+    }
+
+    #[test]
+    fn execute_start_read_no_folder_selected() {
+        let (mut state, temp_dir) = state_with_valid_paths("readnofolder");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_read_with_folder() {
+        let (mut state, temp_dir) = state_with_valid_paths("readfolder");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        let dialog = MockDialog::returning_folder("/tmp/output");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &dialog, &mock_runner());
+        assert!(state.runtime.busy);
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_read_plan_fails_logs_error() {
+        let (mut state, temp_dir) = state_with_valid_paths("readplanfail");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        let dialog = MockDialog::returning_folder("");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &dialog, &mock_runner());
+        assert!(!state.runtime.busy);
+        assert!(state.runtime.log_text.contains("ERROR"));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn execute_start_write_dry_run_only_logs_command() {
+        let (mut state, temp_dir) = state_with_valid_paths("dryrun");
+        let data = vec![0u8; 16];
+        let fw_path = temp_dir.join("fw.bin");
+        std::fs::write(&fw_path, &data).unwrap();
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.dry_run_only = true;
+        state.flash.firmware_path = fw_path.to_string_lossy().into();
+        state.flash.firmware_data = Some(data);
+        state.flash.confirmation =
+            crate::command::required_flash_confirmation(&test_drive().device);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        execute_start(&mut state, &tx, &no_dialog(), &mock_runner());
+        assert!(!state.runtime.busy);
+        let log = &state.runtime.log_text;
+        assert!(
+            log.contains("Dry-run"),
+            "expected dry-run log entry, log: {log}"
+        );
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_recover_empty_when_valid() {
+        let (mut state, temp_dir) = state_with_valid_paths("recover_valid");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.recovery_token = "1234567890ABCDEF".into();
+        state.flash.confirmation = crate::command::required_flash_confirmation("/dev/sr0");
+        assert_eq!(start_disabled_reason(&state), "");
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_recover_shows_reason_when_token_missing() {
+        let (mut state, temp_dir) = state_with_valid_paths("recover_no_token");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Recover;
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.recovery_token = String::new();
+        let reason = start_disabled_reason(&state);
+        assert!(!reason.is_empty());
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn cross_flash_confirmation_required_no_drive_returns_false() {
+        let (mut state, temp_dir) = state_with_valid_paths("no_drive_cross");
+        state.drive.selected_drive = None;
+        state.flash.firmware_form_factor = crate::platform::DriveFormFactor::Desktop;
+        assert!(!cross_flash_confirmation_required(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_blocks_cross_flash_not_confirmed() {
+        let (mut state, temp_dir) = state_with_valid_paths("crossflash");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.firmware_form_factor = crate::platform::DriveFormFactor::Desktop;
+        state.flash.cross_flash_confirmed = false;
+        state.flash.confirmation = crate::command::required_flash_confirmation("/dev/sr0");
+        assert!(!can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_allows_cross_flash_when_confirmed() {
+        let (mut state, temp_dir) = state_with_valid_paths("crossflash_ok");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.firmware_form_factor = crate::platform::DriveFormFactor::Desktop;
+        state.flash.cross_flash_confirmed = true;
+        state.flash.confirmation = crate::command::required_flash_confirmation("/dev/sr0");
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn can_start_allows_when_platform_matches() {
+        let (mut state, temp_dir) = state_with_valid_paths("platformmatch");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.firmware_form_factor = crate::platform::DriveFormFactor::Slim;
+        state.flash.cross_flash_confirmed = false;
+        state.flash.confirmation = crate::command::required_flash_confirmation("/dev/sr0");
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_cross_flash_not_confirmed() {
+        let (mut state, temp_dir) = state_with_valid_paths("reason_crossflash");
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "HL-DT-ST".into(),
+            product: "BU40N".into(),
+            revision: "1.03".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Write;
+        state.flash.firmware_data = Some(vec![0u8; 100]);
+        state.flash.firmware_path = "fw.bin".into();
+        state.flash.firmware_form_factor = crate::platform::DriveFormFactor::Desktop;
+        state.flash.cross_flash_confirmed = false;
+        state.flash.confirmation = crate::command::required_flash_confirmation("/dev/sr0");
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("cross-flash"));
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn start_disabled_reason_mt1939() {
+        let (mut state, _temp_dir) = state_with_valid_paths("reason_mt1939");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = false;
+        state.drive.drive_mt1939 = true;
+        state.operation_mode = OperationMode::Read;
+        let reason = start_disabled_reason(&state);
+        assert!(reason.contains("MT1939"));
     }
 }

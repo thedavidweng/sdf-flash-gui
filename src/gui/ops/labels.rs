@@ -58,3 +58,118 @@ pub fn firmware_basename(state: &AppState) -> String {
     }
     firmware_picker_label(&state.flash.firmware_path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::ops::testkit::*;
+
+    #[test]
+    fn drive_label_with_vendor() {
+        let d = test_drive();
+        let label = drive_label(&d);
+        assert!(label.contains("HL-DT-ST"));
+        assert!(label.contains("BU40N"));
+        assert!(label.contains("1.03"));
+        assert!(label.contains("/dev/sr0"));
+    }
+
+    #[test]
+    fn flash_mode_label_read() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Read;
+        assert!(flash_mode_label(&state).contains("Read"));
+    }
+
+    #[test]
+    fn flash_mode_label_write_standard() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Write;
+        assert!(flash_mode_label(&state).contains("Standard"));
+    }
+
+    #[test]
+    fn firmware_sha_prefix_with_data() {
+        let mut state = AppState::new_no_backend();
+        let data = vec![1, 2, 3, 4];
+        state.flash.firmware_resolved = Some(crate::firmware_db::identify(&data));
+        state.flash.firmware_data = Some(data.clone());
+        let prefix = firmware_sha_prefix(&state);
+        assert_eq!(prefix, crate::firmware_db::sha256_hex(&data)[..8]);
+    }
+
+    #[test]
+    fn flash_mode_label_bootloader() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Write;
+        state.flash.include_boot_loader = true;
+        assert!(flash_mode_label(&state).contains("Boot"));
+    }
+
+    #[test]
+    fn flash_mode_label_write_encrypted() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Write;
+        state.flash.encrypted_write = true;
+        assert!(flash_mode_label(&state).contains("Encrypted"));
+    }
+
+    #[test]
+    fn flash_mode_label_recover() {
+        let mut state = AppState::new_no_backend();
+        state.operation_mode = OperationMode::Recover;
+        assert!(flash_mode_label(&state).contains("Recovery"));
+    }
+
+    #[test]
+    fn firmware_sha_prefix_without_data() {
+        let state = AppState::new_no_backend();
+        assert_eq!(firmware_sha_prefix(&state), "N/A");
+    }
+
+    #[test]
+    fn firmware_basename_empty_path() {
+        let state = AppState::new_no_backend();
+        assert!(firmware_basename(&state).contains("N/A"));
+    }
+
+    #[test]
+    fn firmware_basename_from_path() {
+        let mut state = AppState::new_no_backend();
+        state.flash.firmware_path = "/tmp/firmware/test_fw.bin".into();
+        assert_eq!(firmware_basename(&state), "test_fw.bin");
+    }
+
+    #[test]
+    fn drive_label_without_vendor() {
+        let d = Drive {
+            device: "/dev/sr0".into(),
+            vendor: String::new(),
+            product: String::new(),
+            revision: String::new(),
+            ..Default::default()
+        };
+        let label = drive_label(&d);
+        assert_eq!(label, "/dev/sr0");
+    }
+
+    #[test]
+    fn drive_label_includes_serial_when_present() {
+        let mut d = test_drive();
+        d.serial = "MODJ9TK3546".into();
+        let label = drive_label(&d);
+        assert!(label.contains("MODJ9TK3546"), "label={label}");
+    }
+
+    #[test]
+    fn drive_label_without_serial_omits_extra_token() {
+        let d = Drive {
+            device: "/dev/sr0".into(),
+            vendor: "VENDOR".into(),
+            product: "PRODUCT".into(),
+            revision: "REV".into(),
+            ..Default::default()
+        };
+        assert_eq!(drive_label(&d), "/dev/sr0 VENDOR PRODUCT REV");
+    }
+}

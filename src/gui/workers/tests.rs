@@ -52,6 +52,67 @@ fn drain_progress_message() {
 }
 
 #[test]
+fn drain_progress_flood_keeps_latest() {
+    let mut state = AppState::new_no_backend();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for progress in 0..10_000 {
+        let _ = tx.send(WorkerMsg::Stream(StreamEvent::Progress(progress as f32)));
+    }
+    drop(tx);
+    drain_worker_messages(&mut state, &rx);
+    assert!((state.runtime.progress - 9999.0).abs() < 0.01);
+}
+
+#[test]
+fn drain_interleaved_progress_flood_keeps_latest() {
+    let mut state = AppState::new_no_backend();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for progress in 0..100 {
+        let _ = tx.send(WorkerMsg::Stream(StreamEvent::Log(format!(
+            "line {progress}"
+        ))));
+        let _ = tx.send(WorkerMsg::Stream(StreamEvent::Progress(progress as f32)));
+    }
+    drop(tx);
+    drain_worker_messages(&mut state, &rx);
+    assert!((state.runtime.progress - 99.0).abs() < 0.01);
+    assert!(state.runtime.log_text.contains("line 99"));
+}
+
+#[test]
+fn drain_coalesced_logs_preserves_empty_line_semantics() {
+    let mut state = AppState::new_no_backend();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for line in ["", "first", "", "last"] {
+        let _ = tx.send(WorkerMsg::Stream(StreamEvent::Log(line.into())));
+    }
+    drop(tx);
+    drain_worker_messages(&mut state, &rx);
+    assert_eq!(state.runtime.log_text, "first\n\nlast");
+}
+
+#[test]
+fn drain_coalesced_log_flood_matches_sequential_log_state() {
+    let lines: Vec<String> = (0..1_000).map(|line| format!("line {line}")).collect();
+    let mut sequential = AppState::new_no_backend();
+    for line in &lines {
+        sequential.log(line);
+    }
+    let mut drained = AppState::new_no_backend();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for line in lines {
+        let _ = tx.send(WorkerMsg::Stream(StreamEvent::Log(line)));
+    }
+    drop(tx);
+    drain_worker_messages(&mut drained, &rx);
+    assert_eq!(drained.runtime.log_text, sequential.runtime.log_text);
+    assert_eq!(
+        drained.runtime.log_line_count(),
+        sequential.runtime.log_line_count()
+    );
+}
+
+#[test]
 fn drain_status_message() {
     let mut state = AppState::new_no_backend();
     let (tx, rx) = std::sync::mpsc::channel();

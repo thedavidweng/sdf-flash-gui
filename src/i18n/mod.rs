@@ -392,11 +392,50 @@ pub fn t(key: L10nKey, lang: Language) -> &'static str {
     }
 }
 
-pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
-    let mut text = t(key, lang).to_string();
-    for (k, v) in args {
-        text = text.replace(&format!("{{{k}}}"), v);
+fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
+    const WORD_BYTES: usize = size_of::<usize>();
+    let ones = usize::MAX / 255;
+    let high_bits = ones * 0x80;
+    let repeated = ones * usize::from(needle);
+    let mut offset = 0;
+    let (chunks, remainder) = haystack.as_chunks::<WORD_BYTES>();
+    for chunk in chunks {
+        let word = usize::from_ne_bytes(*chunk);
+        let zeroed = word ^ repeated;
+        if zeroed.wrapping_sub(ones) & !zeroed & high_bits != 0 {
+            if let Some(index) = chunk.iter().position(|byte| *byte == needle) {
+                return Some(offset + index);
+            }
+        }
+        offset += WORD_BYTES;
     }
+    remainder
+        .iter()
+        .position(|byte| *byte == needle)
+        .map(|index| offset + index)
+}
+
+pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
+    let template = t(key, lang);
+    let mut text = String::with_capacity(
+        template.len() + args.iter().map(|(_, value)| value.len()).sum::<usize>(),
+    );
+    let bytes = template.as_bytes();
+    let mut copied = 0;
+    let mut index = 0;
+    while let Some(open) = find_byte(&bytes[index..], b'{').map(|open| open + index) {
+        let Some(close) = find_byte(&bytes[open + 1..], b'}').map(|close| close + open + 1) else {
+            break;
+        };
+        let name = &template[open + 1..close];
+        if let Some((_, value)) = args.iter().find(|(key, _)| *key == name) {
+            text.push_str(&template[copied..open]);
+            text.push_str(value);
+            copied = close + 1;
+        }
+        index = close + 1;
+    }
+    text.push_str(&template[copied..]);
     text
 }
 
@@ -596,6 +635,15 @@ mod tests {
             }
             assert_eq!(resolve_language(*lang), *lang);
         }
+    }
+
+    #[test]
+    fn test_find_byte_across_word_boundaries() {
+        assert_eq!(find_byte(b"abc{def", b'{'), Some(3));
+        assert_eq!(find_byte("ääääääää{".as_bytes(), b'{'), Some(16));
+        assert_eq!(find_byte(b"abcdef", b'{'), None);
+        assert_eq!(find_byte(b"", b'{'), None);
+        assert_eq!(find_byte(b"abcdefgh}", b'}'), Some(8));
     }
 
     #[test]
