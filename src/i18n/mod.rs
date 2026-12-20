@@ -415,8 +415,7 @@ fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
         .map(|index| offset + index)
 }
 
-pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
-    let template = t(key, lang);
+fn interpolate_template(template: &str, args: &[(&str, &str)]) -> String {
     let mut text = String::with_capacity(
         template.len() + args.iter().map(|(_, value)| value.len()).sum::<usize>(),
     );
@@ -432,11 +431,17 @@ pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> Strin
             text.push_str(&template[copied..open]);
             text.push_str(value);
             copied = close + 1;
+            index = close + 1;
+        } else {
+            index = open + 1;
         }
-        index = close + 1;
     }
     text.push_str(&template[copied..]);
     text
+}
+
+pub fn t_with_args(key: L10nKey, lang: Language, args: &[(&str, &str)]) -> String {
+    interpolate_template(t(key, lang), args)
 }
 
 /// Prefix a message with the localized ERROR label (for GUI-generated log lines).
@@ -644,6 +649,21 @@ mod tests {
         assert_eq!(find_byte(b"abcdef", b'{'), None);
         assert_eq!(find_byte(b"", b'{'), None);
         assert_eq!(find_byte(b"abcdefgh}", b'}'), Some(8));
+    }
+
+    #[test]
+    fn test_interpolate_template_nested_placeholder_matches_replace_behavior() {
+        let text = interpolate_template("outer {{path}} done", &[("path", "fw.bin")]);
+        assert_eq!(text, "outer {fw.bin} done");
+    }
+
+    #[test]
+    fn test_interpolate_template_repeats_and_leaves_unknown_placeholders() {
+        let text = interpolate_template(
+            "{name} {missing} {name}",
+            &[("name", "firmware"), ("other", "unused")],
+        );
+        assert_eq!(text, "firmware {missing} firmware");
     }
 
     #[test]
