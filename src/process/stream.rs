@@ -16,6 +16,7 @@ pub fn for_each_lossy_line_ref(reader: impl std::io::Read, mut on_line: impl FnM
                     break;
                 }
                 Ok(chunk) => chunk,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             };
 

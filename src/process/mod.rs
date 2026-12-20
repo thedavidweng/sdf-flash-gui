@@ -160,6 +160,38 @@ mod tests {
         assert_eq!(lines, ["abc", "def"]);
     }
 
+    struct InterruptedOnceReader<'a> {
+        bytes: &'a [u8],
+        interrupted: bool,
+    }
+
+    impl std::io::Read for InterruptedOnceReader<'_> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "interrupted",
+                ));
+            }
+            let len = output.len().min(self.bytes.len());
+            output[..len].copy_from_slice(&self.bytes[..len]);
+            self.bytes = &self.bytes[len..];
+            Ok(len)
+        }
+    }
+
+    #[test]
+    fn lossy_lines_retry_interrupted_reads() {
+        let mut lines = Vec::new();
+        let reader = InterruptedOnceReader {
+            bytes: b"after interrupt\n",
+            interrupted: false,
+        };
+        for_each_lossy_line_ref(reader, |line| lines.push(line.to_string()));
+        assert_eq!(lines, ["after interrupt"]);
+    }
+
     #[test]
     fn collect_lossy_lines_preserves_empty_line_positions() {
         let bytes: &[u8] = b"\nabc\n\nlast";
