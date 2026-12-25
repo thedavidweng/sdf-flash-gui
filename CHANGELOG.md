@@ -28,6 +28,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump libc from 0.2.190 to 0.2.191 (#126)
 - **deps:** Bump the github-actions group with 3 updates (#127)
 - **deps:** Bump dtolnay/rust-toolchain from 683b588c487a69d01f6c6ddf40f036ff682cc2c8 to d915a31d3cb64096b97269d1c7dd6373c82e7d31
+- **deps:** Bump serde from 1.0.229 to 1.0.230 (#131)
+- **deps:** Bump the github-actions group with 4 updates (#132)
 
 ### 📚 Documentation
 
@@ -37,6 +39,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 
 - Optimize firmware identification and binary scanning (#120)
 - **gui:** Cache log lines and split main panel (#123)
+- **gui:** Amortize log trimming and cache frame strings (#135)
+- Fuse firmware binary scan and zero-copy drive parsing (#134)
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -62,6 +66,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md (#117)
 - **changelog:** Sync CHANGELOG.md (#122)
 - **changelog:** Sync CHANGELOG.md
+- **changelog:** Sync CHANGELOG.md (#130)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
