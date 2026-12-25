@@ -31,7 +31,7 @@ jobs:
           toolchain: stable
 
       - name: Install git-cliff
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: git-cliff@2.14.2
 
@@ -85,7 +85,7 @@ jobs:
           name: release-changelog
 
       # Preserve coordinated release creation and later asset replacement.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.4 # zizmor: ignore[superfluous-actions]
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.4 # zizmor: ignore[superfluous-actions]
         with:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: false
@@ -184,7 +184,7 @@ jobs:
           fi
 
       # Preserve coordinated release creation and later asset replacement.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.4 # zizmor: ignore[superfluous-actions]
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.4 # zizmor: ignore[superfluous-actions]
         if: github.ref_type == 'tag'
         with:
           tag_name: ${{ github.ref_name }}
@@ -272,7 +272,7 @@ jobs:
         run: bash scripts/package-macos.sh "${{ matrix.target }}"
 
       # Preserve coordinated release creation and later asset replacement.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.4 # zizmor: ignore[superfluous-actions]
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.4 # zizmor: ignore[superfluous-actions]
         if: github.ref_type == 'tag'
         with:
           tag_name: ${{ github.ref_name }}
