@@ -30,6 +30,9 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump dtolnay/rust-toolchain from 683b588c487a69d01f6c6ddf40f036ff682cc2c8 to d915a31d3cb64096b97269d1c7dd6373c82e7d31
 - **deps:** Bump serde from 1.0.229 to 1.0.230 (#131)
 - **deps:** Bump the github-actions group with 4 updates (#132)
+- **deps:** Bump libc from 0.2.191 to 0.2.192 (#138)
+- **deps:** Bump the github-actions group with 5 updates (#139)
+- **deps:** Bump jdx/jactionlint from 2.7.1 to 3.0.0
 
 ### 📚 Documentation
 
@@ -67,6 +70,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md (#122)
 - **changelog:** Sync CHANGELOG.md
 - **changelog:** Sync CHANGELOG.md (#130)
+- **changelog:** Sync CHANGELOG.md (#137)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
