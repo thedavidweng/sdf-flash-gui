@@ -38,9 +38,10 @@ pub fn flash_warnings(
     firmware_form_factor: DriveFormFactor,
     resolved: Option<&ResolvedFirmware>,
 ) -> Vec<FlashWarning> {
-    let mut warnings = Vec::new();
+    let mut warnings = Vec::with_capacity(4);
 
-    let drive_ff = platform::classify_drive(&drive.product);
+    let drive_product = drive.product.as_str();
+    let drive_ff = platform::classify_drive(drive_product);
     if cross_flash_mismatch(drive_ff, firmware_form_factor) {
         warnings.push(FlashWarning::CrossFlash {
             firmware: firmware_form_factor,
@@ -48,7 +49,7 @@ pub fn flash_warnings(
         });
     }
 
-    if platform::needs_two_step_flash(&drive.product) {
+    if platform::needs_two_step_flash(drive_product) {
         warnings.push(FlashWarning::TwoStepFlash);
     }
 
@@ -63,12 +64,14 @@ pub fn flash_warnings(
                 });
             }
         }
-        if let Some(firmware_model) = &resolved.model {
-            if !drive.product.contains(firmware_model.as_str())
-                && !firmware_model.contains(&drive.product)
-            {
+        if let Some(firmware_model) = resolved.model.as_deref() {
+            let drive_contains_firmware = firmware_model.len() <= drive_product.len()
+                && drive_product.contains(firmware_model);
+            let firmware_contains_drive = drive_product.len() <= firmware_model.len()
+                && firmware_model.contains(drive_product);
+            if !drive_contains_firmware && !firmware_contains_drive {
                 warnings.push(FlashWarning::ModelMismatch {
-                    firmware: firmware_model.clone(),
+                    firmware: firmware_model.to_string(),
                     drive: drive.product.clone(),
                 });
             }
