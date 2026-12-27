@@ -6,13 +6,18 @@ use sdf_flash_gui::orchestration;
 use sdf_flash_gui::process_runner::NativeRunner;
 use sdf_flash_gui::sdf;
 
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| arg == flag)
+}
+
+fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
+    args.iter()
+        .position(|arg| arg == name)
+        .and_then(|index| args.get(index + 1))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let flag = |name: &str| {
-        args.iter()
-            .position(|a| a == name)
-            .and_then(|i| args.get(i + 1))
-    };
 
     if args.len() <= 1 {
         if let Err(e) = sdf_flash_gui::gui::run() {
@@ -36,14 +41,11 @@ fn main() {
                 eprintln!("Usage: sdf-flash-gui dump <device> -o <output_dir>");
                 std::process::exit(1);
             }
-            let output_dir = flag("-o").map(String::as_str).unwrap_or(".");
+            let output_dir = flag_value(&args, "-o").map(String::as_str).unwrap_or(".");
             cmd_dump(&args[2], output_dir);
         }
         "flash" => {
-            if args.len() < 3
-                || args.contains(&"--help".to_string())
-                || args.contains(&"-h".to_string())
-            {
+            if args.len() < 3 || has_flag(&args, "--help") || has_flag(&args, "-h") {
                 print_flash_help();
                 if args.len() < 3 {
                     std::process::exit(1);
@@ -53,14 +55,14 @@ fn main() {
             cmd_flash(
                 &args[2],
                 FlashArgs {
-                    firmware: flag("-i"),
-                    sdf_path: flag("--sdf"),
-                    encrypted: args.contains(&"--encrypted".to_string()),
-                    include_boot_loader: args.contains(&"--include-boot-loader".to_string()),
-                    recover: args.contains(&"--recover".to_string()),
-                    wrong_firmware: flag("--wrong-firmware"),
-                    recovery_token: flag("--recovery-token"),
-                    confirm: args.contains(&"--confirm".to_string()),
+                    firmware: flag_value(&args, "-i"),
+                    sdf_path: flag_value(&args, "--sdf"),
+                    encrypted: has_flag(&args, "--encrypted"),
+                    include_boot_loader: has_flag(&args, "--include-boot-loader"),
+                    recover: has_flag(&args, "--recover"),
+                    wrong_firmware: flag_value(&args, "--wrong-firmware"),
+                    recovery_token: flag_value(&args, "--recovery-token"),
+                    confirm: has_flag(&args, "--confirm"),
                 },
             );
         }
@@ -293,20 +295,50 @@ fn cmd_flash(device: &str, args: FlashArgs<'_>) {
 }
 
 fn cmd_sdf_info(file: &str) {
-    let data = match std::fs::read(file) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("ERROR: cannot read {file}: {e}");
-            std::process::exit(1);
-        }
-    };
-
-    let mut cursor = std::io::Cursor::new(&data);
-    match sdf::parse_sdf0(&mut cursor) {
+    match sdf::parse_sdf0_file(std::path::Path::new(file)) {
         Ok(container) => print!("{}", sdf::format_container_cli(&container, file)),
         Err(e) => {
             eprintln!("ERROR: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flag_value, has_flag};
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn has_flag_matches_exact_argument() {
+        let argv = args(&["sdf-flash-gui", "flash", "/dev/sr0", "--confirm"]);
+        assert!(has_flag(&argv, "--confirm"));
+        assert!(!has_flag(&argv, "--recover"));
+    }
+
+    #[test]
+    fn has_flag_requires_exact_argument() {
+        let argv = args(&["flash", "--wrong-firmware", "--confirm"]);
+        assert!(!has_flag(&argv, "--wrong"));
+        assert!(!has_flag(&argv, "confirm"));
+    }
+
+    #[test]
+    fn flag_value_returns_following_argument() {
+        let argv = args(&["flash", "/dev/sr0", "-i", "firmware.bin", "--confirm"]);
+        assert_eq!(
+            flag_value(&argv, "-i").map(String::as_str),
+            Some("firmware.bin")
+        );
+    }
+
+    #[test]
+    fn flag_value_returns_none_without_following_argument() {
+        let argv = args(&["flash", "/dev/sr0", "-i"]);
+        assert!(flag_value(&argv, "-i").is_none());
+        assert!(flag_value(&argv, "--sdf").is_none());
     }
 }
