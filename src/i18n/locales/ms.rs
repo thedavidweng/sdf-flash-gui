@@ -28,7 +28,6 @@ super::translations! { fn t_ms {
     L10nKey::TitleExitWarning => r#"Amaran Keluar"#,
     L10nKey::LabelExitWarningMsg => r#"Amaran: Operasi sedang dijalankan!"#,
     L10nKey::LabelExitWarningDesc => r#"Menutup aplikasi sekarang mungkin mengganggu proses flash dan merosakkan pemacu optikal anda."#,
-    L10nKey::LabelExitWarningAsk => r#"Adakah anda pasti mahu keluar secara paksa?"#,
     L10nKey::BtnNoCancel => r#"Tidak, Batal"#,
     L10nKey::BtnYesForce => r#"Ya, Keluar Secara Paksa"#,
     L10nKey::TitleSettings => r#"Tetapan"#,

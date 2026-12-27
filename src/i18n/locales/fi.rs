@@ -29,7 +29,6 @@ super::translations! { fn t_fi {
     L10nKey::TitleExitWarning => r#"Lopetusvaroitus"#,
     L10nKey::LabelExitWarningMsg => r#"Varoitus: Toiminto on käynnissä!"#,
     L10nKey::LabelExitWarningDesc => r#"Sovelluksen sulkeminen nyt voi keskeyttää päivitysprosessin ja vaurioittaa optista asemaa."#,
-    L10nKey::LabelExitWarningAsk => r#"Haluatko varmasti pakottaa lopetuksen?"#,
     L10nKey::BtnNoCancel => r#"Ei, Peruuta"#,
     L10nKey::BtnYesForce => r#"Kyllä, Pakota lopetus"#,
     L10nKey::TitleSettings => r#"Asetukset"#,

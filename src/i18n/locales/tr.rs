@@ -29,7 +29,6 @@ super::translations! { fn t_tr {
     L10nKey::TitleExitWarning => r#"Çıkış Uyarısı"#,
     L10nKey::LabelExitWarningMsg => r#"Uyarı: Bir işlem devam ediyor!"#,
     L10nKey::LabelExitWarningDesc => r#"Uygulamayı şimdi kapatmak flaşlama işlemini kesintiye uğratabilir ve optik sürücünüzü kullanılamaz hale getirebilir."#,
-    L10nKey::LabelExitWarningAsk => r#"Zorla çıkmak istediğinizden emin misiniz?"#,
     L10nKey::BtnNoCancel => r#"Hayır, İptal"#,
     L10nKey::BtnYesForce => r#"Evet, Zorla Çık"#,
     L10nKey::TitleSettings => r#"Ayarlar"#,

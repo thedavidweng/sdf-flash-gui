@@ -29,7 +29,6 @@ super::translations! { fn t_uk {
     L10nKey::TitleExitWarning => r#"Попередження про вихід"#,
     L10nKey::LabelExitWarningMsg => r#"Попередження: Операція виконується!"#,
     L10nKey::LabelExitWarningDesc => r#"Закриття програми зараз може перервати процес прошивки та пошкодити ваш оптичний привід."#,
-    L10nKey::LabelExitWarningAsk => r#"Ви впевнені, що хочете примусово вийти?"#,
     L10nKey::BtnNoCancel => r#"Ні, Скасувати"#,
     L10nKey::BtnYesForce => r#"Так, Примусово вийти"#,
     L10nKey::TitleSettings => r#"Налаштування"#,

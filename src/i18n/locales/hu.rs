@@ -29,7 +29,6 @@ super::translations! { fn t_hu {
     L10nKey::TitleExitWarning => r#"Kilépési figyelmeztetés"#,
     L10nKey::LabelExitWarningMsg => r#"Figyelmeztetés: Egy művelet folyamatban van!"#,
     L10nKey::LabelExitWarningDesc => r#"Az alkalmazás bezárása most megszakíthatja a flash folyamatot és tönkreteheti az optikai meghajtót."#,
-    L10nKey::LabelExitWarningAsk => r#"Biztosan ki szeretne lépni kényszerítve?"#,
     L10nKey::BtnNoCancel => r#"Nem, Mégse"#,
     L10nKey::BtnYesForce => r#"Igen, Kényszerített kilépés"#,
     L10nKey::TitleSettings => r#"Beállítások"#,

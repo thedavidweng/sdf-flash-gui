@@ -28,7 +28,6 @@ super::translations! { fn t_hr {
     L10nKey::TitleExitWarning => r#"Upozorenje pri izlasku"#,
     L10nKey::LabelExitWarningMsg => r#"Upozorenje: Operacija je u tijeku!"#,
     L10nKey::LabelExitWarningDesc => r#"Zatvaranje aplikacije sada može prekinuti proces flashanja i oštetiti vaš optički pogon."#,
-    L10nKey::LabelExitWarningAsk => r#"Jeste li sigurni da želite prisilno izaći?"#,
     L10nKey::BtnNoCancel => r#"Ne, odustani"#,
     L10nKey::BtnYesForce => r#"Da, prisilni izlaz"#,
     L10nKey::TitleSettings => r#"Postavke"#,

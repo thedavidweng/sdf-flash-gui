@@ -29,7 +29,6 @@ super::translations! { fn t_bg {
     L10nKey::TitleExitWarning => r#"Предупреждение за излизане"#,
     L10nKey::LabelExitWarningMsg => r#"Внимание: Операцията е в ход!"#,
     L10nKey::LabelExitWarningDesc => r#"Затварянето на приложението сега може да прекъсне процеса на флашване и да повреди вашето оптично устройство."#,
-    L10nKey::LabelExitWarningAsk => r#"Сигурни ли сте, че искате да излезете принудително?"#,
     L10nKey::BtnNoCancel => r#"Не, отказ"#,
     L10nKey::BtnYesForce => r#"Да, принудително излизане"#,
     L10nKey::TitleSettings => r#"Настройки"#,

@@ -28,7 +28,6 @@ super::translations! { fn t_id {
     L10nKey::TitleExitWarning => r#"Peringatan Keluar"#,
     L10nKey::LabelExitWarningMsg => r#"Peringatan: Operasi sedang berlangsung!"#,
     L10nKey::LabelExitWarningDesc => r#"Menutup aplikasi sekarang dapat mengganggu proses flashing dan merusak drive optik Anda."#,
-    L10nKey::LabelExitWarningAsk => r#"Apakah Anda yakin ingin memaksa keluar?"#,
     L10nKey::BtnNoCancel => r#"Tidak, Batal"#,
     L10nKey::BtnYesForce => r#"Ya, Paksa Keluar"#,
     L10nKey::TitleSettings => r#"Pengaturan"#,

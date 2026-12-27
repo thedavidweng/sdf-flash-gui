@@ -28,7 +28,6 @@ super::translations! { fn t_de {
     L10nKey::TitleExitWarning => r#"Beenden-Warnung"#,
     L10nKey::LabelExitWarningMsg => r#"Warnung: Ein Vorgang läuft!"#,
     L10nKey::LabelExitWarningDesc => r#"Das Schließen der Anwendung könnte den Flash-Vorgang unterbrechen und Ihr optisches Laufwerk unbrauchbar machen."#,
-    L10nKey::LabelExitWarningAsk => r#"Möchten Sie wirklich erzwungen beenden?"#,
     L10nKey::BtnNoCancel => r#"Nein, abbrechen"#,
     L10nKey::BtnYesForce => r#"Ja, erzwingen"#,
     L10nKey::TitleSettings => r#"Einstellungen"#,

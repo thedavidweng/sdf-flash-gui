@@ -89,7 +89,6 @@ pub fn show_quit_confirmation_dialog(ctx: &egui::Context, state: &mut AppState) 
         warning_header(ui, t(L10nKey::LabelExitWarningMsg, lang));
         ui.add_space(8.0);
         ui.label(t(L10nKey::LabelExitWarningDesc, lang));
-        ui.label(t(L10nKey::LabelExitWarningAsk, lang));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(40.0);
@@ -120,7 +119,6 @@ pub fn show_stop_confirmation_dialog(ctx: &egui::Context, state: &mut AppState) 
         warning_header(ui, t(L10nKey::LabelStopWarningMsg, lang));
         ui.add_space(8.0);
         ui.label(t(L10nKey::LabelStopWarningDesc, lang));
-        ui.label(t(L10nKey::LabelStopWarningAsk, lang));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(40.0);
@@ -174,7 +172,6 @@ pub fn show_force_kill_dialog(ctx: &egui::Context, state: &mut AppState) {
             );
             ui.add_space(8.0);
             ui.label(t(L10nKey::LabelForceKillDesc, lang));
-            ui.label(t(L10nKey::LabelForceKillAsk, lang));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.add_space(80.0);
@@ -193,7 +190,6 @@ pub fn show_force_kill_dialog(ctx: &egui::Context, state: &mut AppState) {
             warning_header(ui, t(L10nKey::LabelForceKillMsg, lang));
             ui.add_space(8.0);
             ui.label(t(L10nKey::LabelForceKillDesc, lang));
-            ui.label(t(L10nKey::LabelForceKillAsk, lang));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.add_space(40.0);

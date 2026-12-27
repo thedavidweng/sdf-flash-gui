@@ -29,7 +29,6 @@ super::translations! { fn t_it {
     L10nKey::TitleExitWarning => r#"Avviso di uscita"#,
     L10nKey::LabelExitWarningMsg => r#"Attenzione: Un'operazione è in corso!"#,
     L10nKey::LabelExitWarningDesc => r#"Chiudere l'applicazione ora potrebbe interrompere il processo di flash e rendere inutilizzabile il drive ottico."#,
-    L10nKey::LabelExitWarningAsk => r#"Sei sicuro di voler forzare l'uscita?"#,
     L10nKey::BtnNoCancel => r#"No, annulla"#,
     L10nKey::BtnYesForce => r#"Sì, forza uscita"#,
     L10nKey::TitleSettings => r#"Impostazioni"#,

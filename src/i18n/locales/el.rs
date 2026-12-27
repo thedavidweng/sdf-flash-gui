@@ -29,7 +29,6 @@ super::translations! { fn t_el {
     L10nKey::TitleExitWarning => r#"Προειδοποίηση εξόδου"#,
     L10nKey::LabelExitWarningMsg => r#"Προειδοποίηση: Μια λειτουργία είναι σε εξέλιξη!"#,
     L10nKey::LabelExitWarningDesc => r#"Το κλείσιμο της εφαρμογής τώρα μπορεί να διακόψει τη διαδικασία εγγραφής και να καταστρέψει τον οπτικό σας οδηγό."#,
-    L10nKey::LabelExitWarningAsk => r#"Είστε σίγουροι ότι θέλετε να εξαναγκάσετε έξοδο;"#,
     L10nKey::BtnNoCancel => r#"Όχι, Ακύρωση"#,
     L10nKey::BtnYesForce => r#"Ναι, Εξαναγκασμός εξόδου"#,
     L10nKey::TitleSettings => r#"Ρυθμίσεις"#,

@@ -29,7 +29,6 @@ super::translations! { fn t_sk {
     L10nKey::TitleExitWarning => r#"Upozornenie na ukončenie"#,
     L10nKey::LabelExitWarningMsg => r#"Upozornenie: Prebieha operácia!"#,
     L10nKey::LabelExitWarningDesc => r#"Zatvorenie aplikácie teraz môže prerušiť proces flashovania a poškodiť vašu optickú jednotku."#,
-    L10nKey::LabelExitWarningAsk => r#"Ste si istí, že chcete vynútiť ukončenie?"#,
     L10nKey::BtnNoCancel => r#"Nie, zrušiť"#,
     L10nKey::BtnYesForce => r#"Áno, vynútiť ukončenie"#,
     L10nKey::TitleSettings => r#"Nastavenia"#,

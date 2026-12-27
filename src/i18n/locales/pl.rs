@@ -27,7 +27,6 @@ super::translations! { fn t_pl {
     L10nKey::TitleExitWarning => r#"Ostrzeżenie o wyjściu"#,
     L10nKey::LabelExitWarningMsg => r#"Ostrzeżenie: Trwa operacja!"#,
     L10nKey::LabelExitWarningDesc => r#"Zamknięcie aplikacji teraz może przerwać proces flashowania i uszkodzić napęd optyczny."#,
-    L10nKey::LabelExitWarningAsk => r#"Czy na pewno chcesz wymusić wyjście?"#,
     L10nKey::BtnNoCancel => r#"Nie, anuluj"#,
     L10nKey::BtnYesForce => r#"Tak, wymuś wyjście"#,
     L10nKey::TitleSettings => r#"Ustawienia"#,

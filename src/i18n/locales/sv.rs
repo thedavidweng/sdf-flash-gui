@@ -28,7 +28,6 @@ super::translations! { fn t_sv {
     L10nKey::TitleExitWarning => r#"Avslutningsvarning"#,
     L10nKey::LabelExitWarningMsg => r#"Varning: En åtgärd pågår!"#,
     L10nKey::LabelExitWarningDesc => r#"Att stänga applikationen nu kan avbryta flashprocessen och skada din optiska enhet."#,
-    L10nKey::LabelExitWarningAsk => r#"Är du säker på att du vill tvinga avslut?"#,
     L10nKey::BtnNoCancel => r#"Nej, avbryt"#,
     L10nKey::BtnYesForce => r#"Ja, tvinga avslut"#,
     L10nKey::TitleSettings => r#"Inställningar"#,
