@@ -1,7 +1,12 @@
+use sdf_flash_gui::command::Backend;
+use sdf_flash_gui::drive::Drive;
+use sdf_flash_gui::gui::state::perf;
 use sdf_flash_gui::gui::state::AppState;
+use sdf_flash_gui::gui::OperationMode;
+use sdf_flash_gui::i18n::Language;
 use std::fmt::Write as _;
 use std::hint::black_box;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[test]
 #[ignore]
@@ -74,4 +79,111 @@ fn bench_per_frame_string_cache() {
         cached.as_nanos() as f64 / 100_000.0,
         uncached.as_secs_f64() / cached.as_secs_f64().max(0.000_000_001)
     );
+}
+
+fn time_loop(iterations: usize, mut f: impl FnMut()) -> Duration {
+    let started = Instant::now();
+    for _ in 0..iterations {
+        f();
+    }
+    started.elapsed()
+}
+
+fn print_bench(name: &str, iterations: usize, elapsed: Duration) {
+    println!(
+        "{name}_{iterations}: {:.3} ms total, {:.1} ns/op",
+        elapsed.as_secs_f64() * 1_000.0,
+        elapsed.as_nanos() as f64 / iterations as f64
+    );
+}
+
+fn start_state(tool_path: &str) -> AppState {
+    let mut state = AppState::with_persisted(None);
+    state.drive.drives.push(Drive {
+        device: "/dev/sr0".into(),
+        vendor: "HL-DT-ST".into(),
+        product: "BU40N".into(),
+        revision: "1.03".into(),
+        ..Default::default()
+    });
+    state.drive.selected_drive = Some(0);
+    state.drive.drive_mt1959 = true;
+    state.operation_mode = OperationMode::Read;
+    state.config.tool_path = tool_path.into();
+    state.config.sdf_path = String::new();
+    state
+}
+
+#[test]
+#[ignore]
+fn bench_per_frame_gui_hot_path() {
+    let dir = std::env::temp_dir().join(format!("sdf_flash_perf_gui_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tool = dir.join("SdFtOoL64");
+    let sdf = dir.join("firmware.BIN");
+    std::fs::write(&tool, b"").unwrap();
+    std::fs::write(&sdf, b"").unwrap();
+    let tool_path = tool.to_string_lossy().into_owned();
+    let sdf_path = sdf.to_string_lossy().into_owned();
+
+    let iterations = 50_000;
+    let mut accepted = 0usize;
+    let elapsed = time_loop(iterations, || {
+        accepted += usize::from(
+            perf::validate_tool_path(
+                black_box(tool_path.as_str()),
+                black_box(Backend::SdfTool),
+                black_box(Language::English),
+            )
+            .is_ok(),
+        );
+    });
+    black_box(accepted);
+    print_bench("validate_tool_path", iterations, elapsed);
+
+    let mut accepted = 0usize;
+    let elapsed = time_loop(iterations, || {
+        accepted += usize::from(
+            perf::validate_sdf_path(black_box(sdf_path.as_str()), black_box(Language::English))
+                .is_ok(),
+        );
+    });
+    black_box(accepted);
+    print_bench("validate_sdf_path", iterations, elapsed);
+
+    let state = start_state(&tool_path);
+    let iterations = 100_000;
+    let mut enabled = 0usize;
+    let elapsed = time_loop(iterations, || {
+        enabled += usize::from(perf::can_start(black_box(&state)));
+    });
+    black_box(enabled);
+    print_bench("can_start_enabled", iterations, elapsed);
+
+    let mut disabled_state = start_state(&tool_path);
+    disabled_state.runtime.busy = true;
+    let mut enabled = 0usize;
+    let elapsed = time_loop(iterations, || {
+        enabled += usize::from(perf::can_start(black_box(&disabled_state)));
+    });
+    black_box(enabled);
+    print_bench("can_start_disabled", iterations, elapsed);
+
+    let drive = Drive {
+        device: "/dev/sr0".into(),
+        vendor: "HL-DT-ST".into(),
+        product: "BU40N".into(),
+        revision: "1.03".into(),
+        serial: "MODJ9TK3546".into(),
+        ..Default::default()
+    };
+    let iterations = 200_000;
+    let mut bytes = 0usize;
+    let elapsed = time_loop(iterations, || {
+        bytes += perf::drive_label(black_box(&drive)).len();
+    });
+    black_box(bytes);
+    print_bench("drive_label", iterations, elapsed);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
