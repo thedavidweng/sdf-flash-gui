@@ -1,6 +1,8 @@
 //! Drive model, list parsing, and selection helpers (pure / no OS I/O).
 
 use serde::{Deserialize, Serialize};
+use std::iter::Peekable;
+use std::str::Lines;
 
 /// MakeMKV `AP_MaxCdromDevices` — hard cap for list UIs and OS enumeration.
 /// See `makemkvgui/inc/lgpl/apdefs.h` and specs/33-robot-profile-complete-spec.md.
@@ -129,9 +131,15 @@ pub fn resolve_selection(
                 return Some(i);
             }
         }
-        let key = prev.identity_key();
-        if key != "||" {
-            if let Some(i) = drives.iter().position(|d| d.identity_key() == key) {
+        let vendor = prev.vendor.trim();
+        let product = prev.product.trim();
+        let revision = prev.revision.trim();
+        if !(vendor.is_empty() && product.is_empty() && revision.is_empty()) {
+            if let Some(i) = drives.iter().position(|d| {
+                d.vendor.trim() == vendor
+                    && d.product.trim() == product
+                    && d.revision.trim() == revision
+            }) {
                 return Some(i);
             }
         }
@@ -277,11 +285,56 @@ impl UnderscoreIdentity {
     }
 }
 
+const STACK_PARTS: usize = 16;
+
+struct Parts<'a, 'buf> {
+    stack: &'buf [&'a str; STACK_PARTS],
+    len: usize,
+    heap: Vec<&'a str>,
+}
+
+impl<'a> Parts<'a, '_> {
+    fn as_slice(&self) -> &[&'a str] {
+        if self.heap.is_empty() {
+            &self.stack[..self.len]
+        } else {
+            &self.heap
+        }
+    }
+}
+
+fn collect_parts<'a, 'buf>(
+    mut iter: impl Iterator<Item = &'a str>,
+    stack: &'buf mut [&'a str; STACK_PARTS],
+) -> Parts<'a, 'buf> {
+    let mut len = 0;
+    loop {
+        let Some(part) = iter.next() else {
+            return Parts {
+                stack,
+                len,
+                heap: Vec::new(),
+            };
+        };
+        if len == STACK_PARTS {
+            let mut heap = Vec::with_capacity(STACK_PARTS * 2);
+            heap.extend_from_slice(&stack[..len]);
+            heap.push(part);
+            heap.extend(iter);
+            return Parts { stack, len, heap };
+        }
+        stack[len] = part;
+        len += 1;
+    }
+}
+
 /// Parse MakeMKV-style underscore identity:
 /// `HL-DT-ST_BD-RE_BU50N_GE03_211904231648_MODJ9TK3546`
 /// → vendor, product, revision, firmware date, serial.
 pub fn parse_underscore_identity_full(ident: &str) -> UnderscoreIdentity {
-    let parts: Vec<&str> = ident.split('_').filter(|p| !p.is_empty()).collect();
+    let mut stack = [""; STACK_PARTS];
+    let parts_buf = collect_parts(ident.split('_').filter(|p| !p.is_empty()), &mut stack);
+    let parts = parts_buf.as_slice();
     if parts.is_empty() {
         return UnderscoreIdentity::default();
     }
@@ -357,11 +410,8 @@ fn parse_inline_identity(fields: &[&str]) -> (String, String, String) {
 }
 
 /// Consume an indented continuation line under a list entry, if present.
-fn take_indented_continuation<'a>(lines: &[&'a str], i: &mut usize) -> Option<&'a str> {
-    if *i + 1 >= lines.len() {
-        return None;
-    }
-    let next = lines[*i + 1];
+fn take_indented_continuation<'a>(lines: &mut Peekable<Lines<'a>>) -> Option<&'a str> {
+    let next = *lines.peek()?;
     if !(next.starts_with(' ') || next.starts_with('\t')) {
         return None;
     }
@@ -369,7 +419,7 @@ fn take_indented_continuation<'a>(lines: &[&'a str], i: &mut usize) -> Option<&'
     if ident.is_empty() || split_drive_list_index_line(ident).is_some() {
         return None;
     }
-    *i += 1;
+    lines.next();
     Some(ident)
 }
 
@@ -398,21 +448,22 @@ fn take_indented_continuation<'a>(lines: &[&'a str], i: &mut usize) -> Option<&'
 /// Also: one-liner `0:/dev/sr0 HL-DT-ST BU40N 1.03`. Capped at [`MAX_OPTICAL_DRIVES`].
 pub fn parse_drive_list(output: &str) -> Vec<Drive> {
     let mut drives = Vec::new();
-    let lines: Vec<&str> = output.lines().collect();
-    let mut i = 0;
-    while i < lines.len() && drives.len() < MAX_OPTICAL_DRIVES {
-        let Some(rest) = split_drive_list_index_line(lines[i]) else {
-            i += 1;
+    let mut lines = output.lines().peekable();
+    while drives.len() < MAX_OPTICAL_DRIVES {
+        let Some(line) = lines.next() else {
+            break;
+        };
+        let Some(rest) = split_drive_list_index_line(line) else {
             continue;
         };
         if rest.is_empty() {
-            i += 1;
             continue;
         }
 
-        let parts: Vec<&str> = rest.split_whitespace().collect();
+        let mut stack = [""; STACK_PARTS];
+        let parts_buf = collect_parts(rest.split_whitespace(), &mut stack);
+        let parts = parts_buf.as_slice();
         if parts.is_empty() {
-            i += 1;
             continue;
         }
 
@@ -427,21 +478,21 @@ pub fn parse_drive_list(output: &str) -> Vec<Drive> {
                 drive.vendor = v;
                 drive.product = p;
                 drive.revision = r;
-            } else if let Some(ident) = take_indented_continuation(&lines, &mut i) {
+            } else if let Some(ident) = take_indented_continuation(&mut lines) {
                 if !is_list_status_line(ident) {
                     parse_underscore_identity_full(ident).apply_to_drive(&mut drive);
                 }
             }
             drive
         } else {
-            let (vendor, product, revision) = parse_inline_identity(&parts);
+            let (vendor, product, revision) = parse_inline_identity(parts);
             let mut drive = Drive {
                 vendor,
                 product,
                 revision,
                 ..Default::default()
             };
-            if let Some(ident) = take_indented_continuation(&lines, &mut i) {
+            if let Some(ident) = take_indented_continuation(&mut lines) {
                 if is_list_status_line(ident) {
                 } else if is_drive_device_token(ident) {
                     drive.device = ident.to_string();
@@ -464,14 +515,12 @@ pub fn parse_drive_list(output: &str) -> Vec<Drive> {
                 drive.device = drive.build_drive_id();
             }
             if drive.device.is_empty() {
-                i += 1;
                 continue;
             }
             drive
         };
 
         drives.push(drive);
-        i += 1;
     }
     cap_drive_list(drives)
 }
@@ -951,5 +1000,61 @@ Device Characteristics
         }
         let drives = parse_ioreg_optical_services(&sample, "IOBDServices");
         assert_eq!(drives.len(), MAX_OPTICAL_DRIVES);
+    }
+
+    #[test]
+    fn parse_underscore_identity_falls_back_to_heap_over_sixteen_parts() {
+        let id = parse_underscore_identity_full(
+            "V_A_R1_LONGSERIAL_X1_X2_X3_X4_X5_X6_X7_X8_X9_X10_X11_X12_X13",
+        );
+        assert_eq!(id.vendor, "V");
+        assert_eq!(id.product, "A");
+        assert_eq!(id.revision, "R1");
+        assert_eq!(
+            id.serial,
+            "LONGSERIAL_X1_X2_X3_X4_X5_X6_X7_X8_X9_X10_X11_X12_X13"
+        );
+    }
+
+    #[test]
+    fn parse_drive_list_falls_back_to_heap_over_sixteen_fields() {
+        let product_fields = (0..20)
+            .map(|i| format!("part{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let output = format!("0:/dev/sr0 V {product_fields} REV\n");
+        let drives = parse_drive_list(&output);
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0].vendor, "V");
+        assert_eq!(drives[0].product, product_fields);
+        assert_eq!(drives[0].revision, "REV");
+    }
+
+    #[test]
+    fn resolve_selection_compares_identity_fields_without_key_collisions() {
+        let drives = vec![
+            Drive {
+                device: "/dev/sr0".into(),
+                vendor: "A|B".into(),
+                product: "C".into(),
+                revision: "R".into(),
+                ..Default::default()
+            },
+            Drive {
+                device: "/dev/sr1".into(),
+                vendor: "A".into(),
+                product: "B|C".into(),
+                revision: "R".into(),
+                ..Default::default()
+            },
+        ];
+        let prev = Drive {
+            device: "/dev/sg9".into(),
+            vendor: "A".into(),
+            product: "B|C".into(),
+            revision: "R".into(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_selection(&drives, Some(&prev), None), Some(1));
     }
 }

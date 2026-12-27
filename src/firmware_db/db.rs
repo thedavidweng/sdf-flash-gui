@@ -4,6 +4,7 @@
 use crate::platform::DriveFormFactor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
@@ -24,37 +25,70 @@ pub enum FlashDirection {
     Same,
 }
 
+const VERSION_STACK_SEGMENTS: usize = 8;
+
+enum VersionSegments {
+    Stack([u32; VERSION_STACK_SEGMENTS], usize),
+    Heap(Vec<u32>),
+}
+
+impl VersionSegments {
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Stack(segments, len) => &segments[..*len],
+            Self::Heap(segments) => segments,
+        }
+    }
+}
+
+fn parse_version_segments(version: &str) -> Option<VersionSegments> {
+    let mut stack = [0; VERSION_STACK_SEGMENTS];
+    let mut len = 0;
+    let mut parts = version.split(['.', '-']);
+    loop {
+        let Some(part) = parts.next() else {
+            return Some(VersionSegments::Stack(stack, len));
+        };
+        let value = part.parse::<u32>().ok()?;
+        if len == VERSION_STACK_SEGMENTS {
+            let mut heap = Vec::with_capacity(VERSION_STACK_SEGMENTS * 2);
+            heap.extend_from_slice(&stack);
+            heap.push(value);
+            for part in parts {
+                heap.push(part.parse::<u32>().ok()?);
+            }
+            return Some(VersionSegments::Heap(heap));
+        }
+        stack[len] = value;
+        len += 1;
+    }
+}
+
 pub fn compare_versions(current: &str, target: &str) -> FlashDirection {
     if current == target {
         return FlashDirection::Same;
     }
-    let parse_segment = |p: &str| p.parse::<u32>().ok();
-    let mut c_parts = current.split(['.', '-']).map(parse_segment);
-    let mut t_parts = target.split(['.', '-']).map(parse_segment);
-    if !current
-        .split(['.', '-'])
-        .chain(target.split(['.', '-']))
-        .all(|p| p.parse::<u32>().is_ok())
-    {
+    let (Some(current_parts), Some(target_parts)) = (
+        parse_version_segments(current),
+        parse_version_segments(target),
+    ) else {
         if current < target {
             return FlashDirection::Upgrade;
         }
         return FlashDirection::Downgrade;
-    }
-    loop {
-        let c = c_parts.next();
-        let t = t_parts.next();
-        if c.is_none() && t.is_none() {
-            return FlashDirection::Same;
-        }
-        let c_val = c.flatten().unwrap_or(0);
-        let t_val = t.flatten().unwrap_or(0);
-        match c_val.cmp(&t_val) {
+    };
+    let current_parts = current_parts.as_slice();
+    let target_parts = target_parts.as_slice();
+    for index in 0..current_parts.len().max(target_parts.len()) {
+        let current_value = current_parts.get(index).copied().unwrap_or(0);
+        let target_value = target_parts.get(index).copied().unwrap_or(0);
+        match current_value.cmp(&target_value) {
             std::cmp::Ordering::Less => return FlashDirection::Upgrade,
             std::cmp::Ordering::Greater => return FlashDirection::Downgrade,
-            std::cmp::Ordering::Equal => continue,
+            std::cmp::Ordering::Equal => {}
         }
     }
+    FlashDirection::Same
 }
 
 /// Information about a known firmware, keyed by SHA-256 hash.
@@ -261,9 +295,45 @@ pub fn encrypted_write_required(
     drive_encrypted_firmware || firmware_file_encrypted.unwrap_or(false)
 }
 
+struct KnownFirmwareIndex {
+    buckets: [Vec<&'static KnownFirmware>; 256],
+}
+
+fn hex_digit_value(byte: u8) -> Option<usize> {
+    match byte {
+        b'0'..=b'9' => Some(usize::from(byte - b'0')),
+        b'a'..=b'f' => Some(usize::from(byte - b'a') + 10),
+        _ => None,
+    }
+}
+
+fn sha256_first_byte(sha256: &str) -> Option<usize> {
+    let bytes = sha256.as_bytes();
+    let high = hex_digit_value(*bytes.first()?)?;
+    let low = hex_digit_value(*bytes.get(1)?)?;
+    Some(high * 16 + low)
+}
+
+fn known_firmware_index() -> &'static KnownFirmwareIndex {
+    static INDEX: OnceLock<KnownFirmwareIndex> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut buckets: [Vec<&'static KnownFirmware>; 256] = std::array::from_fn(|_| Vec::new());
+        for firmware in KNOWN_FIRMWARES {
+            if let Some(prefix) = sha256_first_byte(firmware.sha256) {
+                buckets[prefix].push(firmware);
+            }
+        }
+        KnownFirmwareIndex { buckets }
+    })
+}
+
 /// Look up a firmware by its SHA-256 hash in the known database.
 pub(crate) fn lookup_known_firmware(sha256: &str) -> Option<&'static KnownFirmware> {
-    KNOWN_FIRMWARES.iter().find(|fw| fw.sha256 == sha256)
+    let prefix = sha256_first_byte(sha256)?;
+    known_firmware_index().buckets[prefix]
+        .iter()
+        .copied()
+        .find(|firmware| firmware.sha256 == sha256)
 }
 
 #[cfg(test)]
@@ -422,5 +492,35 @@ mod tests {
             compare_versions("99999999999.0", "1.0"),
             FlashDirection::Downgrade
         );
+    }
+    #[test]
+    fn compare_versions_numeric_order_beyond_eight_segments() {
+        assert_eq!(
+            compare_versions("1.0.0.0.0.0.0.0.10", "1.0.0.0.0.0.0.0.9"),
+            FlashDirection::Downgrade
+        );
+        assert_eq!(
+            compare_versions("1.0.0.0.0.0.0.0.9", "1.0.0.0.0.0.0.0.10"),
+            FlashDirection::Upgrade
+        );
+    }
+    #[test]
+    fn compare_versions_non_numeric_after_eight_segments_falls_back_to_string() {
+        assert_eq!(
+            compare_versions("1.0.0.0.0.0.0.0.x", "1.0.0.0.0.0.0.0.9"),
+            FlashDirection::Downgrade
+        );
+        assert_eq!(
+            compare_versions("1.0.0.0.0.0.0.0.9", "1.0.0.0.0.0.0.0.x"),
+            FlashDirection::Upgrade
+        );
+    }
+    #[test]
+    fn lookup_known_firmware_finds_every_database_entry() {
+        for expected in KNOWN_FIRMWARES {
+            let found = lookup_known_firmware(expected.sha256).unwrap();
+            assert_eq!(found.sha256, expected.sha256);
+            assert_eq!(found.model, expected.model);
+        }
     }
 }
