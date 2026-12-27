@@ -33,6 +33,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **deps:** Bump libc from 0.2.191 to 0.2.192 (#138)
 - **deps:** Bump the github-actions group with 5 updates (#139)
 - **deps:** Bump jdx/jactionlint from 2.7.1 to 3.0.0
+- **deps:** Bump jdx/jactionlint from 3.0.0 to 3.1.0 in the github-actions group (#142)
 
 ### 📚 Documentation
 
@@ -44,6 +45,10 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **gui:** Cache log lines and split main panel (#123)
 - **gui:** Amortize log trimming and cache frame strings (#135)
 - Fuse firmware binary scan and zero-copy drive parsing (#134)
+- **gui:** Cut per-frame validation syscalls and allocations (#143)
+- Stream SDF0 parsing and trim CLI allocations (#145)
+- **core:** Optimize command planning and drive classification (#147)
+- Single-pass probe and indexed firmware lookup (#146)
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -71,6 +76,7 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md
 - **changelog:** Sync CHANGELOG.md (#130)
 - **changelog:** Sync CHANGELOG.md (#137)
+- **changelog:** Sync CHANGELOG.md
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
