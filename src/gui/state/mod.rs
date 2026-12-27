@@ -14,6 +14,12 @@ mod runtime;
 pub use chrome::{Chrome, Host, PersistedSettings, ThemeChoice, SETTINGS_STORAGE_KEY};
 pub use runtime::{OperationRuntime, ShortcutHintCache, StatusTextCache, StopDialog};
 
+#[doc(hidden)]
+pub mod perf {
+    pub use crate::gui::ops::{can_start, drive_label};
+    pub use crate::gui::validation::{validate_sdf_path, validate_tool_path};
+}
+
 #[cfg(test)]
 use log::LOG_MAX_LINES;
 
@@ -38,6 +44,50 @@ pub struct DriveState {
     pub drive_libredrive: crate::drive::LibreDriveStatus,
     pub drive_sdf_version: Option<String>,
     pub drive_probed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DriveProbeResult {
+    pub mt1959: bool,
+    pub mt1939: bool,
+    pub encrypted_firmware: bool,
+    pub libredrive: crate::drive::LibreDriveStatus,
+    pub sdf_version: Option<String>,
+}
+
+impl DriveState {
+    pub(crate) fn selected(&self) -> Option<&Drive> {
+        self.selected_drive.and_then(|i| self.drives.get(i))
+    }
+
+    pub(crate) fn invalidate_probe_cache(&mut self) {
+        self.last_probed_drive = None;
+        self.drive_probed = false;
+        self.drive_mt1959 = false;
+        self.drive_mt1939 = false;
+        self.drive_encrypted_firmware = false;
+        self.drive_libredrive = crate::drive::LibreDriveStatus::Unknown;
+        self.drive_sdf_version = None;
+    }
+
+    pub(crate) fn record_probe_outcome(&mut self, drive_idx: usize, success: bool) {
+        if self.selected_drive == Some(drive_idx) {
+            self.drive_probed = success;
+            self.last_probed_drive = Some(drive_idx);
+        }
+    }
+
+    pub fn apply_probe_result(&mut self, drive_idx: usize, result: DriveProbeResult) -> bool {
+        if self.selected_drive != Some(drive_idx) {
+            return false;
+        }
+        self.drive_mt1959 = result.mt1959;
+        self.drive_mt1939 = result.mt1939;
+        self.drive_encrypted_firmware = result.encrypted_firmware;
+        self.drive_libredrive = result.libredrive;
+        self.drive_sdf_version = result.sdf_version;
+        true
+    }
 }
 
 #[derive(Debug)]
@@ -178,9 +228,7 @@ impl AppState {
     }
 
     pub fn selected_drive(&self) -> Option<&Drive> {
-        self.drive
-            .selected_drive
-            .and_then(|i| self.drive.drives.get(i))
+        self.drive.selected()
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>, progress: f32) {
@@ -215,10 +263,7 @@ impl AppState {
 
     /// Record probe results for the selected drive and mark it handled for auto-probe.
     pub fn record_probe_outcome(&mut self, drive_idx: usize, success: bool) {
-        if self.drive.selected_drive == Some(drive_idx) {
-            self.drive.drive_probed = success;
-            self.drive.last_probed_drive = Some(drive_idx);
-        }
+        self.drive.record_probe_outcome(drive_idx, success);
     }
 
     pub fn finish_probe_failure(&mut self) {
@@ -237,17 +282,6 @@ impl AppState {
         self.runtime.probing_drive = None;
     }
 
-    /// Drop probe-derived flags so Start cannot use results from another drive.
-    fn invalidate_probe_cache(&mut self) {
-        self.drive.last_probed_drive = None;
-        self.drive.drive_probed = false;
-        self.drive.drive_mt1959 = false;
-        self.drive.drive_mt1939 = false;
-        self.drive.drive_encrypted_firmware = false;
-        self.drive.drive_libredrive = crate::drive::LibreDriveStatus::Unknown;
-        self.drive.drive_sdf_version = None;
-    }
-
     /// Recompute `encrypted_write` from the drive's firmware state and the
     /// loaded firmware file's encryption status.
     pub fn recompute_encrypted_write(&mut self) {
@@ -262,28 +296,21 @@ impl AppState {
     /// Single implementation for ops refresh and worker `DrivesListed` (avoids
     /// ops↔workers cycle and dual probe-cache rules).
     pub fn apply_drive_list(&mut self, drives: Vec<Drive>) {
-        let previous = self
-            .drive
-            .selected_drive
-            .and_then(|i| self.drive.drives.get(i))
-            .cloned();
+        let previous = self.drive.selected().cloned();
         let prev_idx = self.drive.selected_drive;
         let old_device = previous.as_ref().map(|d| d.device.as_str());
         let old_identity = previous.as_ref().map(|d| d.identity_key());
         self.drive.drives = drives;
         self.drive.selected_drive =
             drive::resolve_selection(&self.drive.drives, previous.as_ref(), prev_idx);
-        let selected = self
-            .drive
-            .selected_drive
-            .and_then(|i| self.drive.drives.get(i));
+        let selected = self.drive.selected();
         let new_device = selected.map(|d| d.device.as_str());
         let new_identity = selected.map(|d| d.identity_key());
         if old_device != new_device
             || self.drive.selected_drive != prev_idx
             || old_identity != new_identity
         {
-            self.invalidate_probe_cache();
+            self.drive.invalidate_probe_cache();
         }
         if self.drive.drives.is_empty() {
             self.set_status_key(L10nKey::StatusNoDrives, 0.0);
@@ -424,6 +451,92 @@ mod tests {
     fn selected_drive_none_when_empty() {
         let state = AppState::new_no_backend();
         assert!(state.selected_drive().is_none());
+    }
+
+    #[test]
+    fn drive_state_selected_returns_selected_drive() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "V".into(),
+            product: "P".into(),
+            revision: "R".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        assert_eq!(
+            state.drive.selected().map(|drive| drive.device.as_str()),
+            Some("/dev/sr0")
+        );
+    }
+
+    #[test]
+    fn drive_state_apply_probe_result_updates_selected_drive() {
+        let mut state = AppState::new_no_backend();
+        state.drive.drives.push(Drive {
+            device: "/dev/sr0".into(),
+            vendor: "V".into(),
+            product: "P".into(),
+            revision: "R".into(),
+            ..Default::default()
+        });
+        state.drive.selected_drive = Some(0);
+        let result = DriveProbeResult {
+            mt1959: true,
+            mt1939: false,
+            encrypted_firmware: true,
+            libredrive: crate::drive::LibreDriveStatus::Enabled,
+            sdf_version: Some("0x00A6".into()),
+        };
+        assert!(state.drive.apply_probe_result(0, result));
+        assert!(state.drive.drive_mt1959);
+        assert!(state.drive.drive_encrypted_firmware);
+        assert_eq!(
+            state.drive.drive_libredrive,
+            crate::drive::LibreDriveStatus::Enabled
+        );
+        assert_eq!(state.drive.drive_sdf_version.as_deref(), Some("0x00A6"));
+    }
+
+    #[test]
+    fn drive_state_apply_probe_result_ignores_unselected_drive() {
+        let mut state = AppState::new_no_backend();
+        state.drive.selected_drive = Some(0);
+        let result = DriveProbeResult {
+            mt1959: true,
+            mt1939: true,
+            encrypted_firmware: true,
+            libredrive: crate::drive::LibreDriveStatus::Enabled,
+            sdf_version: Some("0x00A6".into()),
+        };
+        assert!(!state.drive.apply_probe_result(1, result));
+        assert!(!state.drive.drive_mt1959);
+        assert!(!state.drive.drive_mt1939);
+        assert!(!state.drive.drive_encrypted_firmware);
+        assert!(state.drive.drive_sdf_version.is_none());
+    }
+
+    #[test]
+    fn drive_state_invalidate_probe_cache_resets_probe_fields() {
+        let mut state = AppState::new_no_backend();
+        state.drive.last_probed_drive = Some(0);
+        state.drive.drive_probed = true;
+        state.drive.drive_mt1959 = true;
+        state.drive.drive_mt1939 = true;
+        state.drive.drive_encrypted_firmware = true;
+        state.drive.drive_libredrive = crate::drive::LibreDriveStatus::Enabled;
+        state.drive.drive_sdf_version = Some("0x00A6".into());
+        state.drive.invalidate_probe_cache();
+        assert!(state.drive.last_probed_drive.is_none());
+        assert!(!state.drive.drive_probed);
+        assert!(!state.drive.drive_mt1959);
+        assert!(!state.drive.drive_mt1939);
+        assert!(!state.drive.drive_encrypted_firmware);
+        assert_eq!(
+            state.drive.drive_libredrive,
+            crate::drive::LibreDriveStatus::Unknown
+        );
+        assert!(state.drive.drive_sdf_version.is_none());
     }
 
     #[test]

@@ -169,14 +169,14 @@ pub(super) fn show_confirmation_summary(
         L10nKey::LabelFlashSummaryFirmware,
         lang,
         &[
-            ("file", &ops::firmware_basename(state)),
-            ("hash", &ops::firmware_sha_prefix(state)),
+            ("file", ops::firmware_basename(state)),
+            ("hash", ops::firmware_sha_prefix(state)),
         ],
     ));
     ui.label(t_with_args(
         L10nKey::LabelFlashSummaryMode,
         lang,
-        &[("mode", &ops::flash_mode_label(state))],
+        &[("mode", ops::flash_mode_label(state))],
     ));
 }
 

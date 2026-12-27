@@ -23,7 +23,11 @@ pub(crate) fn cross_flash_confirmation_required(state: &AppState) -> bool {
 
 /// Whether Start is enabled. Single source of rules: [`start_gate::evaluate`].
 pub fn can_start(state: &AppState) -> bool {
-    start_disabled_reason(state).is_empty()
+    start_block(state).is_none()
+}
+
+pub fn start_block(state: &AppState) -> Option<crate::gui::start_gate::StartBlock> {
+    crate::gui::start_gate::evaluate(&start_gate_input(state))
 }
 
 fn start_gate_input(state: &AppState) -> crate::gui::start_gate::StartGateInput<'_> {
@@ -89,7 +93,7 @@ fn localized_start_block(block: crate::gui::start_gate::StartBlock, lang: Langua
 
 /// Localized reason Start is disabled, or empty if start is allowed.
 pub fn start_disabled_reason(state: &AppState) -> String {
-    crate::gui::start_gate::evaluate(&start_gate_input(state)).map_or_else(String::new, |block| {
+    start_block(state).map_or_else(String::new, |block| {
         localized_start_block(block, state.chrome.resolved_lang)
     })
 }
@@ -134,7 +138,7 @@ pub fn execute_start(
     runner: &std::sync::Arc<dyn ProcessRunner>,
 ) {
     let lang = state.chrome.resolved_lang;
-    if let Some(block) = crate::gui::start_gate::evaluate(&start_gate_input(state)) {
+    if let Some(block) = start_block(state) {
         state.log(&localized_start_block(block, lang));
         return;
     }
@@ -244,6 +248,28 @@ mod tests {
         state.drive.drive_mt1959 = true;
         state.runtime.busy = true;
         assert!(!can_start(&state));
+    }
+
+    #[test]
+    fn start_block_busy_returns_typed_block() {
+        let mut state = AppState::new_no_backend();
+        state.runtime.busy = true;
+        assert_eq!(
+            start_block(&state),
+            Some(crate::gui::start_gate::StartBlock::Busy)
+        );
+    }
+
+    #[test]
+    fn start_block_matches_can_start_for_enabled_state() {
+        let (mut state, temp_dir) = state_with_valid_paths("startblock_enabled");
+        state.drive.drives.push(test_drive());
+        state.drive.selected_drive = Some(0);
+        state.drive.drive_mt1959 = true;
+        state.operation_mode = OperationMode::Read;
+        assert_eq!(start_block(&state), None);
+        assert!(can_start(&state));
+        let _ = std::fs::remove_dir_all(temp_dir);
     }
 
     #[test]

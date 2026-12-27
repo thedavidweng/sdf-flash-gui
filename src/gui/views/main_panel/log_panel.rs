@@ -60,7 +60,8 @@ pub(super) fn show_status_controls(
                     ops::request_stop(state);
                 }
             } else {
-                let start_enabled = ops::can_start(state);
+                let start_disabled_reason = ops::start_disabled_reason(state);
+                let start_enabled = start_disabled_reason.is_empty();
                 let start_label = t(L10nKey::BtnStart, state.chrome.resolved_lang);
                 let start_text = t(L10nKey::TooltipStartEnabled, state.chrome.resolved_lang);
                 let start_hint = shortcut_hint(
@@ -70,10 +71,10 @@ pub(super) fn show_status_controls(
                     "Enter / Ctrl+Enter",
                     None,
                 );
-                let hover = if !start_enabled {
-                    egui::WidgetText::from(ops::start_disabled_reason(state))
-                } else {
+                let hover = if start_enabled {
                     start_hint
+                } else {
+                    egui::WidgetText::from(start_disabled_reason)
                 };
 
                 ui.add_enabled_ui(start_enabled, |ui| {

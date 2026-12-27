@@ -1,62 +1,85 @@
 use super::super::state::AppState;
 use super::super::OperationMode;
-use super::firmware::firmware_picker_label;
 use crate::drive::Drive;
 use crate::i18n::{t, L10nKey};
 
 pub fn drive_label(drive: &Drive) -> String {
     if drive.vendor.is_empty() {
-        drive.device.clone()
-    } else {
-        [
-            drive.device.as_str(),
-            drive.vendor.as_str(),
-            drive.product.as_str(),
-            drive.revision.as_str(),
-            drive.serial.as_str(),
-        ]
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+        return drive.device.clone();
     }
+    let parts = [
+        drive.device.as_str(),
+        drive.vendor.as_str(),
+        drive.product.as_str(),
+        drive.revision.as_str(),
+        drive.serial.as_str(),
+    ];
+    let mut label = String::with_capacity(parts.iter().map(|part| part.len()).sum::<usize>() + 4);
+    let mut needs_space = false;
+    for part in parts {
+        if part.is_empty() {
+            continue;
+        }
+        if needs_space {
+            label.push(' ');
+        }
+        label.push_str(part);
+        needs_space = true;
+    }
+    label
 }
 
-/// Human-readable flash/write mode for the confirmation summary.
-pub fn flash_mode_label(state: &AppState) -> String {
+pub fn flash_mode_label_str(state: &AppState) -> &'static str {
     let lang = state.chrome.resolved_lang;
     match state.operation_mode {
-        OperationMode::Read => t(L10nKey::TabRead, lang).to_string(),
-        OperationMode::Recover => t(L10nKey::FlashModeRecover, lang).to_string(),
+        OperationMode::Read => t(L10nKey::TabRead, lang),
+        OperationMode::Recover => t(L10nKey::FlashModeRecover, lang),
         OperationMode::Write => {
             if state.flash.include_boot_loader {
-                t(L10nKey::FlashModeBootloader, lang).to_string()
+                t(L10nKey::FlashModeBootloader, lang)
             } else if state.flash.encrypted_write {
-                t(L10nKey::FlashModeEncrypted, lang).to_string()
+                t(L10nKey::FlashModeEncrypted, lang)
             } else {
-                t(L10nKey::FlashModeStandard, lang).to_string()
+                t(L10nKey::FlashModeStandard, lang)
             }
         }
     }
 }
 
-/// First 8 hex chars of the loaded firmware SHA-256 (from the stored
-/// identification — never recomputed per frame), or localized N/A.
-pub fn firmware_sha_prefix(state: &AppState) -> String {
+/// Human-readable flash/write mode for the confirmation summary.
+pub fn flash_mode_label(state: &AppState) -> &'static str {
+    flash_mode_label_str(state)
+}
+
+pub fn firmware_sha_prefix_str(state: &AppState) -> &str {
     state
         .flash
         .firmware_resolved
         .as_ref()
-        .map(|resolved| resolved.identification.sha256[..8].to_string())
-        .unwrap_or_else(|| t(L10nKey::LabelNotAvailable, state.chrome.resolved_lang).to_string())
+        .map(|resolved| &resolved.identification.sha256[..8])
+        .unwrap_or_else(|| t(L10nKey::LabelNotAvailable, state.chrome.resolved_lang))
+}
+
+/// First 8 hex chars of the loaded firmware SHA-256 (from the stored
+/// identification — never recomputed per frame), or localized N/A.
+pub fn firmware_sha_prefix(state: &AppState) -> &str {
+    firmware_sha_prefix_str(state)
+}
+
+pub fn firmware_basename_str(state: &AppState) -> &str {
+    let path = state.flash.firmware_path.as_str();
+    if path.is_empty() {
+        return t(L10nKey::LabelNotAvailable, state.chrome.resolved_lang);
+    }
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path)
 }
 
 /// Basename of the selected firmware path, or localized N/A.
-pub fn firmware_basename(state: &AppState) -> String {
-    if state.flash.firmware_path.is_empty() {
-        return t(L10nKey::LabelNotAvailable, state.chrome.resolved_lang).to_string();
-    }
-    firmware_picker_label(&state.flash.firmware_path)
+pub fn firmware_basename(state: &AppState) -> &str {
+    firmware_basename_str(state)
 }
 
 #[cfg(test)]
@@ -95,7 +118,7 @@ mod tests {
         state.flash.firmware_resolved = Some(crate::firmware_db::identify(&data));
         state.flash.firmware_data = Some(data.clone());
         let prefix = firmware_sha_prefix(&state);
-        assert_eq!(prefix, crate::firmware_db::sha256_hex(&data)[..8]);
+        assert_eq!(prefix, &crate::firmware_db::sha256_hex(&data)[..8]);
     }
 
     #[test]
