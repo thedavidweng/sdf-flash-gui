@@ -4,16 +4,36 @@
 use super::{Drive, MAX_OPTICAL_DRIVES};
 
 /// Extract `"Key"="Value"` pairs from an IORegistry property dump block.
-fn ioreg_quoted_value(block: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"=");
-    let idx = block.find(&needle)?;
-    let rest = &block[idx + needle.len()..];
-    let rest = rest.trim_start();
+fn ioreg_quoted_value<'a>(block: &'a str, key: &str) -> Option<&'a str> {
+    let key_bytes = key.as_bytes();
+    let pattern_len = key_bytes.len() + 3;
+    let value_start = block
+        .as_bytes()
+        .windows(pattern_len)
+        .position(|window| {
+            window[0] == b'"'
+                && window[key_bytes.len() + 1] == b'"'
+                && window[key_bytes.len() + 2] == b'='
+                && &window[1..=key_bytes.len()] == key_bytes
+        })
+        .map(|idx| idx + pattern_len)?;
+    let rest = block[value_start..].trim_start();
     if !rest.starts_with('"') {
         return None;
     }
     let end = rest[1..].find('"')?;
-    Some(rest[1..1 + end].to_string())
+    Some(&rest[1..1 + end])
+}
+
+fn utf8_prefix(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// Parse `ioreg -r -c <Class> -l` for Device Characteristics (Vendor/Product/Rev).
@@ -27,7 +47,7 @@ pub(crate) fn parse_ioreg_optical_services(output: &str, service_class: &str) ->
         if chunk.len() == output.len() {
             continue;
         }
-        let region = chunk.get(..500).unwrap_or(chunk);
+        let region = utf8_prefix(chunk, 500);
         let vendor = ioreg_quoted_value(region, "Vendor Name").unwrap_or_default();
         let product = ioreg_quoted_value(region, "Product Name").unwrap_or_default();
         let revision = ioreg_quoted_value(region, "Product Revision Level").unwrap_or_default();
@@ -36,9 +56,9 @@ pub(crate) fn parse_ioreg_optical_services(output: &str, service_class: &str) ->
         }
         let mut drive = Drive {
             device: String::new(),
-            vendor,
-            product,
-            revision,
+            vendor: vendor.to_string(),
+            product: product.to_string(),
+            revision: revision.to_string(),
             ..Default::default()
         };
         drive.device = format!("/{service_class}/{}", drive.build_drive_id());
@@ -113,5 +133,27 @@ pub(crate) fn parse_vendor_product(name: &str) -> (String, String) {
     match name.split_once('_').or_else(|| name.split_once(' ')) {
         Some((v, p)) => (v.to_string(), p.to_string()),
         None => (String::new(), name.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_prefix_backs_off_to_char_boundary() {
+        let mut text = "x".repeat(499);
+        text.push('é');
+        text.push_str("after");
+        assert_eq!(utf8_prefix(&text, 500).len(), 499);
+        assert_eq!(utf8_prefix(&text, 501).len(), 501);
+    }
+
+    #[test]
+    fn ioreg_quoted_value_finds_keys_without_allocation_pattern() {
+        let block = r#""Vendor Name"="HL-DT-ST" "Product Name"="BU40N""#;
+        assert_eq!(ioreg_quoted_value(block, "Vendor Name"), Some("HL-DT-ST"));
+        assert_eq!(ioreg_quoted_value(block, "Product Name"), Some("BU40N"));
+        assert_eq!(ioreg_quoted_value(block, "Missing"), None);
     }
 }

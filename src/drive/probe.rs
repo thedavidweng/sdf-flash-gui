@@ -47,76 +47,102 @@ pub struct ProbeInterpretation {
 
 /// Interpret sdftool `--info` output in one pass: safety and identity.
 pub fn interpret_info(device: &str, info_output: &str) -> ProbeInterpretation {
+    let scan = scan_drive_info_output(device, info_output);
     ProbeInterpretation {
-        safety: classify_drive_safety(device, info_output),
-        identity: parse_identity_from_info(device, info_output),
+        safety: scan.drive_safety(),
+        identity: scan.drive_identity(device),
     }
 }
 
 /// Classify drive safety from a drive-list label and SDFtool `--info` output.
 pub fn classify_drive_safety(drive_label: &str, info_output: &str) -> DriveSafety {
-    let scan = scan_info_output(info_output);
-    let firmware_date_prefix = firmware_db::extract_firmware_date_from_text(drive_label)
-        .or_else(|| firmware_db::extract_firmware_date_from_text(info_output));
-    let encrypted_firmware = matches!(
-        firmware_date_prefix,
-        Some(prefix) if prefix >= firmware_db::ENCRYPTED_FIRMWARE_YEAR_THRESHOLD
-    ) && scan.mtk_mode != Some('M');
-
-    DriveSafety {
-        mt1959: scan.mt1959,
-        mt1939: !scan.mt1959 && scan.mt1939,
-        encrypted_firmware,
-        firmware_date_prefix,
-        mtk_mode: scan.mtk_mode,
-        libredrive: scan.libredrive_status(),
-        sdf_version: scan.sdf_version,
-    }
+    scan_drive_info_output(drive_label, info_output).drive_safety()
 }
 
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let first = needle[0].to_ascii_lowercase();
+    for start in 0..=haystack.len() - needle.len() {
+        if haystack[start].to_ascii_lowercase() == first
+            && haystack[start + 1..start + needle.len()].eq_ignore_ascii_case(&needle[1..])
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Default)]
-struct InfoScan {
+struct InfoScan<'a> {
     mt1959: bool,
     mt1939: bool,
     mtk_mode: Option<char>,
-    sdf_version: Option<String>,
+    sdf_version: Option<&'a str>,
+    vendor: Option<&'a str>,
+    model: Option<&'a str>,
+    revision: Option<&'a str>,
+    firmware_date_prefix: Option<u32>,
     explicit_libredrive: Option<LibreDriveStatus>,
     specific_present: bool,
     specific_absent: bool,
     mentions_libredrive: bool,
 }
 
-impl InfoScan {
-    fn observe_line(&mut self, line: &str) {
-        self.mt1959 |= line.contains(":MT1959") || line.contains(" MT1959");
-        self.mt1939 |= line.contains(":MT1939") || line.contains(" MT1939");
+impl<'a> InfoScan<'a> {
+    fn observe_line(&mut self, line: &'a str) {
+        if !self.mt1959 {
+            self.mt1959 = line.contains(":MT1959") || line.contains(" MT1959");
+        }
+        if !self.mt1959 && !self.mt1939 {
+            self.mt1939 = line.contains(":MT1939") || line.contains(" MT1939");
+        }
         if self.mtk_mode.is_none() && line.contains("mtk:19:59") {
             self.mtk_mode = extract_mtk_mode(line);
         }
         if self.sdf_version.is_none() {
             if let Some(version) = line.strip_prefix("SDF.bin version: ").map(str::trim) {
-                self.sdf_version = Some(version.to_string());
+                self.sdf_version = Some(version);
             }
+        }
+        if self.firmware_date_prefix.is_none() {
+            self.firmware_date_prefix = firmware_db::extract_firmware_date_from_text(line);
         }
 
         let trimmed = line.trim();
-        if trimmed.contains("Drive Specific SDF")
-            && trimmed.contains("present")
-            && !trimmed.contains("not present")
+        if let Some(value) = trimmed
+            .strip_prefix("Vendor:")
+            .or_else(|| trimmed.strip_prefix("vendor:"))
         {
-            self.specific_present = true;
+            self.vendor = Some(value.trim());
+        } else if let Some(value) = trimmed
+            .strip_prefix("Product:")
+            .or_else(|| trimmed.strip_prefix("product:"))
+            .or_else(|| trimmed.strip_prefix("Model:"))
+            .or_else(|| trimmed.strip_prefix("model:"))
+        {
+            self.model = Some(value.trim());
+        } else if let Some(value) = trimmed
+            .strip_prefix("Revision:")
+            .or_else(|| trimmed.strip_prefix("revision:"))
+            .or_else(|| trimmed.strip_prefix("Firmware:"))
+            .or_else(|| trimmed.strip_prefix("firmware:"))
+        {
+            self.revision = Some(value.trim());
         }
-        self.specific_absent |= trimmed.contains("Drive Specific SDF not present");
+
+        if trimmed.contains("Drive Specific SDF") {
+            if trimmed.contains("present") && !trimmed.contains("not present") {
+                self.specific_present = true;
+            }
+            self.specific_absent |= trimmed.contains("Drive Specific SDF not present");
+        }
         self.mentions_libredrive |= trimmed.contains("LibreDrive");
 
         if self.explicit_libredrive.is_some() {
@@ -135,13 +161,14 @@ impl InfoScan {
             }
             return;
         }
-        if contains_ascii_ignore_case(trimmed, "not possible") {
-            self.explicit_libredrive = Some(LibreDriveStatus::NotAvailable);
-        } else if contains_ascii_ignore_case(trimmed, "possible")
-            && contains_ascii_ignore_case(trimmed, "not yet")
-        {
-            self.explicit_libredrive = Some(LibreDriveStatus::PossibleNotEnabled);
-        } else if trimmed.eq_ignore_ascii_case("Enabled") {
+        if contains_ascii_ignore_case(trimmed, "possible") {
+            if contains_ascii_ignore_case(trimmed, "not possible") {
+                self.explicit_libredrive = Some(LibreDriveStatus::NotAvailable);
+            } else if contains_ascii_ignore_case(trimmed, "not yet") {
+                self.explicit_libredrive = Some(LibreDriveStatus::PossibleNotEnabled);
+            }
+        }
+        if self.explicit_libredrive.is_none() && trimmed.eq_ignore_ascii_case("Enabled") {
             self.explicit_libredrive = Some(LibreDriveStatus::Enabled);
         }
     }
@@ -158,10 +185,67 @@ impl InfoScan {
         }
         LibreDriveStatus::Unknown
     }
+
+    fn drive_safety(&self) -> DriveSafety {
+        let encrypted_firmware = matches!(
+            self.firmware_date_prefix,
+            Some(prefix) if prefix >= firmware_db::ENCRYPTED_FIRMWARE_YEAR_THRESHOLD
+        ) && self.mtk_mode != Some('M');
+
+        DriveSafety {
+            mt1959: self.mt1959,
+            mt1939: !self.mt1959 && self.mt1939,
+            encrypted_firmware,
+            firmware_date_prefix: self.firmware_date_prefix,
+            mtk_mode: self.mtk_mode,
+            libredrive: self.libredrive_status(),
+            sdf_version: self.sdf_version.map(str::to_string),
+        }
+    }
+
+    fn drive_identity(&self, device: &str) -> DriveIdentity {
+        let mut vendor = self.vendor.unwrap_or_default();
+        let mut model = self.model.unwrap_or_default();
+        let revision = self.revision.unwrap_or_default();
+
+        if vendor.is_empty() && model.is_empty() {
+            if let Some((device_vendor, device_model)) = device.split_once('_') {
+                if !device_vendor.is_empty() {
+                    vendor = device_vendor;
+                }
+                if !device_model.is_empty() {
+                    model = device_model;
+                }
+            }
+        }
+
+        DriveIdentity {
+            vendor: vendor.to_string(),
+            model: model.to_string(),
+            revision: revision.to_string(),
+        }
+    }
 }
 
-fn scan_info_output(info_output: &str) -> InfoScan {
-    let mut scan = InfoScan::default();
+fn scan_info_output(info_output: &str) -> InfoScan<'_> {
+    scan_info_output_with_date_prefix(None, info_output)
+}
+
+fn scan_drive_info_output<'a>(drive_label: &str, info_output: &'a str) -> InfoScan<'a> {
+    scan_info_output_with_date_prefix(
+        firmware_db::extract_firmware_date_from_text(drive_label),
+        info_output,
+    )
+}
+
+fn scan_info_output_with_date_prefix(
+    firmware_date_prefix: Option<u32>,
+    info_output: &str,
+) -> InfoScan<'_> {
+    let mut scan = InfoScan {
+        firmware_date_prefix,
+        ..Default::default()
+    };
     for line in info_output.lines() {
         scan.observe_line(line);
     }
@@ -184,50 +268,7 @@ fn extract_mtk_mode(line: &str) -> Option<char> {
 
 /// Parse drive identity from sdftool `--info` output.
 pub fn parse_identity_from_info(device: &str, info_output: &str) -> DriveIdentity {
-    let mut vendor = String::new();
-    let mut model = String::new();
-    let mut revision = String::new();
-
-    for line in info_output.lines() {
-        let line = line.trim();
-        if let Some(val) = line
-            .strip_prefix("Vendor:")
-            .or_else(|| line.strip_prefix("vendor:"))
-        {
-            vendor = val.trim().to_string();
-        } else if let Some(val) = line
-            .strip_prefix("Product:")
-            .or_else(|| line.strip_prefix("product:"))
-            .or_else(|| line.strip_prefix("Model:"))
-            .or_else(|| line.strip_prefix("model:"))
-        {
-            model = val.trim().to_string();
-        } else if let Some(val) = line
-            .strip_prefix("Revision:")
-            .or_else(|| line.strip_prefix("revision:"))
-            .or_else(|| line.strip_prefix("Firmware:"))
-            .or_else(|| line.strip_prefix("firmware:"))
-        {
-            revision = val.trim().to_string();
-        }
-    }
-
-    if vendor.is_empty() && model.is_empty() {
-        if let Some((v, m)) = device.split_once('_') {
-            if !v.is_empty() {
-                vendor = v.to_string();
-            }
-            if !m.is_empty() {
-                model = m.to_string();
-            }
-        }
-    }
-
-    DriveIdentity {
-        vendor,
-        model,
-        revision,
-    }
+    scan_info_output(info_output).drive_identity(device)
 }
 
 #[cfg(test)]
@@ -607,6 +648,7 @@ Drive Specific SDF not present
         assert!(contains_ascii_ignore_case("NOT POSSIBLE", "not possible"));
         assert!(!contains_ascii_ignore_case("enabled", "not possible"));
         assert!(!contains_ascii_ignore_case("short", "longer needle"));
+        assert!(contains_ascii_ignore_case("é status: POSSIBLE", "possible"));
         assert!(contains_ascii_ignore_case("anything", ""));
     }
 
