@@ -87,52 +87,122 @@ pub fn write_modes_conflict(encrypted: bool, include_boot_loader: bool) -> bool 
 
 /// True when the typed confirmation matches the required `FLASH <device>` string.
 pub fn confirmation_matches(device: &str, typed: &str) -> bool {
-    typed.trim() == required_flash_confirmation(device)
+    typed
+        .trim()
+        .strip_prefix("FLASH ")
+        .is_some_and(|rest| rest == device.trim())
 }
 
 fn require_confirmation(drive: &str, typed: &str) -> Result<(), PlanError> {
-    let expected = required_flash_confirmation(drive);
-    if typed.trim() != expected {
-        return Err(PlanError::ConfirmationMismatch { expected });
+    if confirmation_matches(drive, typed) {
+        Ok(())
+    } else {
+        Err(PlanError::ConfirmationMismatch {
+            expected: required_flash_confirmation(drive),
+        })
     }
-    Ok(())
 }
 
-pub fn plan_command(request: PlanRequest) -> Result<Plan, PlanError> {
-    let tool_path = request.tool_path.trim();
+fn validate_plan(
+    tool_path: &str,
+    drive: &str,
+    drive_is_mt1959: bool,
+    confirmation: &str,
+    operation: &Operation,
+) -> Result<(), PlanError> {
     if tool_path.is_empty() {
         return Err(PlanError::MissingToolPath);
     }
 
-    let drive = request.drive.trim();
     if drive.is_empty() {
         return Err(PlanError::MissingDrive);
     }
 
-    if !request.drive_is_mt1959 {
+    if !drive_is_mt1959 {
         return Err(PlanError::UnsupportedPlatform);
     }
 
-    let mut args = backend_prefix(request.backend);
+    match operation {
+        Operation::Read { output_dir } => {
+            if output_dir.trim().is_empty() {
+                return Err(PlanError::MissingOutputDirectory);
+            }
+        }
+        Operation::Write {
+            firmware_path,
+            encrypted,
+            include_boot_loader,
+        } => {
+            if firmware_path.trim().is_empty() {
+                return Err(PlanError::MissingFirmware);
+            }
+            if write_modes_conflict(*encrypted, *include_boot_loader) {
+                return Err(PlanError::ConflictingWriteModes);
+            }
+            require_confirmation(drive, confirmation)?;
+        }
+        Operation::Recover {
+            firmware_path,
+            recovery_boot_token,
+        } => {
+            if firmware_path.trim().is_empty() {
+                return Err(PlanError::MissingFirmware);
+            }
+            validate_recovery_boot_token(recovery_boot_token)?;
+            require_confirmation(drive, confirmation)?;
+        }
+    }
 
-    let sdf_path = request.sdf_path.trim();
+    Ok(())
+}
+
+fn into_trimmed(value: String) -> String {
+    if value.trim().len() == value.len() {
+        value
+    } else {
+        value.trim().into()
+    }
+}
+
+pub fn plan_command(request: PlanRequest) -> Result<Plan, PlanError> {
+    validate_plan(
+        request.tool_path.trim(),
+        request.drive.trim(),
+        request.drive_is_mt1959,
+        &request.confirmation,
+        &request.operation,
+    )?;
+
+    let backend = request.backend;
+    let tool_path = into_trimmed(request.tool_path);
+    let drive = into_trimmed(request.drive);
+    let sdf_path = into_trimmed(request.sdf_path);
+    let operation_arg_count = match &request.operation {
+        Operation::Read { .. } => 6,
+        Operation::Write {
+            encrypted,
+            include_boot_loader,
+            ..
+        } => 6 + usize::from(*encrypted || *include_boot_loader),
+        Operation::Recover { .. } => 7,
+    };
+
+    let mut args = backend_prefix(backend);
+    args.reserve_exact(operation_arg_count + usize::from(!sdf_path.is_empty()) * 2);
+
     if !sdf_path.is_empty() {
-        args.extend(["-f".into(), sdf_path.into()]);
+        args.extend(["-f".into(), sdf_path]);
     }
 
     match request.operation {
         Operation::Read { output_dir } => {
-            let output_dir = output_dir.trim();
-            if output_dir.is_empty() {
-                return Err(PlanError::MissingOutputDirectory);
-            }
             args.extend([
                 "-d".into(),
-                drive.into(),
+                drive,
                 "dump".into(),
                 "auto".into(),
                 "-o".into(),
-                output_dir.into(),
+                into_trimmed(output_dir),
             ]);
         }
         Operation::Write {
@@ -140,52 +210,33 @@ pub fn plan_command(request: PlanRequest) -> Result<Plan, PlanError> {
             encrypted,
             include_boot_loader,
         } => {
-            let firmware_path = firmware_path.trim();
-            if firmware_path.is_empty() {
-                return Err(PlanError::MissingFirmware);
-            }
-            if write_modes_conflict(encrypted, include_boot_loader) {
-                return Err(PlanError::ConflictingWriteModes);
-            }
-            require_confirmation(drive, &request.confirmation)?;
-            args.extend([
-                "--all-yes".into(),
-                "-d".into(),
-                drive.into(),
-                "rawflash".into(),
-            ]);
+            args.extend(["--all-yes".into(), "-d".into(), drive, "rawflash".into()]);
             if encrypted {
                 args.push("enc".into());
             } else if include_boot_loader {
                 args.push("full".into());
             }
-            args.extend(["-i".into(), firmware_path.into()]);
+            args.extend(["-i".into(), into_trimmed(firmware_path)]);
         }
         Operation::Recover {
             firmware_path,
             recovery_boot_token,
         } => {
-            let firmware_path = firmware_path.trim();
-            if firmware_path.is_empty() {
-                return Err(PlanError::MissingFirmware);
-            }
-            validate_recovery_boot_token(&recovery_boot_token)?;
-            require_confirmation(drive, &request.confirmation)?;
             args.extend([
                 "--all-yes".into(),
                 "-d".into(),
-                drive.into(),
+                drive,
                 "rawflash".into(),
                 format!("main,nowait,nocheck,boot={recovery_boot_token}"),
                 "-i".into(),
-                firmware_path.into(),
+                into_trimmed(firmware_path),
             ]);
         }
     }
 
     Ok(Plan {
         command: Command {
-            program: tool_path.into(),
+            program: tool_path,
             args,
         },
     })
@@ -238,22 +289,72 @@ fn validate_recovery_boot_token(token: &str) -> Result<(), PlanError> {
     Ok(())
 }
 
+const fn plain_byte_table() -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut byte = 0usize;
+    while byte < 256 {
+        let b = byte as u8;
+        table[byte] = (b >= b'0' && b <= b'9')
+            || (b >= b'a' && b <= b'z')
+            || (b >= b'A' && b <= b'Z')
+            || matches!(b, b'.' | b'_' | b'-' | b':' | b'/' | b'\\' | b'=');
+        byte += 1;
+    }
+    table
+}
+
+static PLAIN_BYTES: [bool; 256] = plain_byte_table();
+
+fn scan_display_token(value: &str) -> (bool, usize) {
+    let mut plain = true;
+    let mut quotes = 0usize;
+    for &byte in value.as_bytes() {
+        plain &= PLAIN_BYTES[byte as usize];
+        quotes += usize::from(byte == b'"');
+    }
+    (plain, quotes)
+}
+
+fn display_token_len(value: &str) -> usize {
+    let (plain, quotes) = scan_display_token(value);
+    if plain {
+        value.len()
+    } else {
+        value.len() + 2 + quotes
+    }
+}
+
+fn push_display_token(output: &mut String, value: &str) {
+    let (plain, _) = scan_display_token(value);
+    if plain {
+        output.push_str(value);
+        return;
+    }
+    output.push('"');
+    let mut rest = value;
+    while let Some(index) = rest.find('"') {
+        output.push_str(&rest[..index]);
+        output.push_str("\\\"");
+        rest = &rest[index + 1..];
+    }
+    output.push_str(rest);
+    output.push('"');
+}
+
 /// Format a command for display in the log.
 pub fn format_command(cmd: &Command) -> String {
-    std::iter::once(cmd.program.as_str())
-        .chain(cmd.args.iter().map(String::as_str))
-        .map(|s| {
-            if s.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || matches!(b, b'.' | b'_' | b'-' | b':' | b'/' | b'\\' | b'=')
-            }) {
-                s.to_string()
-            } else {
-                format!("\"{}\"", s.replace('"', "\\\""))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut len = display_token_len(&cmd.program);
+    for arg in &cmd.args {
+        len += display_token_len(arg) + 1;
+    }
+
+    let mut output = String::with_capacity(len);
+    push_display_token(&mut output, &cmd.program);
+    for arg in &cmd.args {
+        output.push(' ');
+        push_display_token(&mut output, arg);
+    }
+    output
 }
 
 #[cfg(test)]
@@ -557,6 +658,7 @@ mod tests {
     fn confirmation_matches_trims_and_requires_flash_device() {
         assert!(confirmation_matches("/dev/sr0", "FLASH /dev/sr0"));
         assert!(confirmation_matches("/dev/sr0", "  FLASH /dev/sr0  "));
+        assert!(confirmation_matches("  /dev/sr0  ", "FLASH /dev/sr0"));
         assert!(!confirmation_matches("/dev/sr0", "FLASH"));
         assert!(!confirmation_matches("/dev/sr0", "WRONG"));
     }
@@ -650,5 +752,52 @@ mod tests {
         };
         let result = format_command(&cmd);
         assert!(result.contains("\"path with spaces\""));
+    }
+
+    #[test]
+    fn format_command_escapes_quotes() {
+        let cmd = crate::command::Command {
+            program: "tool".into(),
+            args: vec!["plain".into(), "two words".into(), "say \"hi\"".into()],
+        };
+        assert_eq!(
+            format_command(&cmd),
+            "tool plain \"two words\" \"say \\\"hi\\\"\""
+        );
+    }
+
+    #[test]
+    fn validation_order_remains_stable() {
+        let missing_firmware = plan_command(base_request(Operation::Write {
+            firmware_path: String::new(),
+            encrypted: true,
+            include_boot_loader: true,
+        }));
+        assert_eq!(missing_firmware, Err(PlanError::MissingFirmware));
+
+        let conflict_before_confirmation = plan_command(PlanRequest {
+            confirmation: "WRONG".into(),
+            ..base_request(Operation::Write {
+                firmware_path: "fw.bin".into(),
+                encrypted: true,
+                include_boot_loader: true,
+            })
+        });
+        assert_eq!(
+            conflict_before_confirmation,
+            Err(PlanError::ConflictingWriteModes)
+        );
+
+        let token_before_confirmation = plan_command(PlanRequest {
+            confirmation: "WRONG".into(),
+            ..base_request(Operation::Recover {
+                firmware_path: "fw.bin".into(),
+                recovery_boot_token: "short".into(),
+            })
+        });
+        assert_eq!(
+            token_before_confirmation,
+            Err(PlanError::InvalidRecoveryBootToken)
+        );
     }
 }
