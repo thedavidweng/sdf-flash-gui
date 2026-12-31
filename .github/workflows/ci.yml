@@ -9,6 +9,9 @@ on:
       - changelog
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  schedule:
+    - cron: "9 9 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,12 +20,33 @@ env:
   CARGO_TERM_COLOR: always
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }} # A push must not cancel a scheduled run.
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # Find the last scheduled run that passed.
+      pull-requests: read # Find the pull request of a pushed commit.
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      full: ${{ steps.changes.outputs.full }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+        with:
+          full-paths: '(^|/)Cargo\.(toml|lock)$|^(scripts|packaging)/|(windows|macos|linux)[^/]*\.rs$'
+
   fmt:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -38,7 +62,8 @@ jobs:
       - run: cargo fmt -- --check
 
   clippy:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,7 +84,8 @@ jobs:
       - run: cargo clippy -- -D warnings
 
   clippy-wasm:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -79,7 +105,8 @@ jobs:
         run: cargo clippy -p sdf-flash-gui -p sdf-flash-gui-web --lib --target wasm32-unknown-unknown -- -D warnings
 
   sdf-parser-policy:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -116,7 +143,8 @@ jobs:
           python3 scripts/comment-gate.py --base "$BASE"
 
   install-scripts:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,7 +176,8 @@ jobs:
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
 
   appimage:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -184,20 +213,15 @@ jobs:
           path: ${{ runner.temp }}/appimage-smoke.png
 
   test:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: [fmt, clippy, sdf-parser-policy, comment-policy]
+    needs: [changes, fmt, clippy, sdf-parser-policy, comment-policy]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code != 'false' && needs.fmt.result == 'success' && needs.clippy.result == 'success' && needs.sdf-parser-policy.result == 'success' && needs.comment-policy.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
+        include: >-
+          ${{ fromJSON(needs.changes.outputs.full != 'false' &&
+          '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"macos-latest","target":"aarch64-apple-darwin"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc"}]' ||
+          '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"}]') }}
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -228,3 +252,16 @@ jobs:
 
       - name: Run tests
         run: cargo test --target ${{ matrix.target }}
+
+  report:
+    needs: [changes, fmt, clippy, clippy-wasm, sdf-parser-policy, comment-policy, install-scripts, appimage, test]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read # Find the last scheduled run that passed.
+      issues: write # Open and close the failure issue.
+    steps:
+      - uses: thedavidweng/.github/full-run-report@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+        with:
+          needs: ${{ toJSON(needs) }}

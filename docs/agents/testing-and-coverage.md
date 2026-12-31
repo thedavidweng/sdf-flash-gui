@@ -2,10 +2,10 @@
 
 ## Test changes alongside code
 
-Every production code change must include matching test updates in the same commit:
+Follow the [shared test rules](https://github.com/thedavidweng/.github/blob/main/AGENTS.md#tests-and-ci). In this repository:
 
-- New behavior: add or extend unit/integration tests for it.
-- Bug fixes: include a regression test that fails on the old behavior.
+- New behavior: extend an existing test first. Add one only for a bug that no other test would catch.
+- Bug fixes: keep one regression test that fails on the old behavior.
 - Logic refactors: keep or relocate tests that still describe the behavior.
 - Security limits, caps, error paths, and early returns: exercise each changed branch.
 - Process cancellation, forced termination and backend exit: exercise each exit path and assert backend child processes are reaped before dropping handles.
@@ -32,4 +32,4 @@ An optional local report is available if you want to see which lines the tests t
 ./scripts/coverage.sh report
 ```
 
-CI runs clippy and tests on Linux, macOS (Intel/Apple Silicon) and Windows; validate available platforms, and at minimum run local fmt/clippy/test.
+CI runs clippy and tests on Linux for every pull request. macOS (Intel/Apple Silicon), Windows and the AppImage run once a day, and on a pull request that changes dependencies, packaging or platform files. Validate available platforms, and at minimum run local fmt/clippy/test.
