@@ -50,6 +50,10 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **core:** Optimize command planning and drive classification (#147)
 - Single-pass probe and indexed firmware lookup (#146)
 
+### 🧪 Testing
+
+- Give each start gate test a unique directory (#151)
+
 ### ⚙️ Miscellaneous Tasks
 
 - **changelog:** Sync CHANGELOG.md (#83)
@@ -77,6 +81,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md (#130)
 - **changelog:** Sync CHANGELOG.md (#137)
 - **changelog:** Sync CHANGELOG.md
+- **changelog:** Sync CHANGELOG.md
+- Run lightweight jobs on ubuntu-slim (#149)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
