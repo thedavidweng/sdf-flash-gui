@@ -42,7 +42,7 @@ jobs:
       - id: changes
         uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
         with:
-          full-paths: '(^|/)Cargo\.(toml|lock)$|^(scripts|packaging)/|(windows|macos|linux)[^/]*\.rs$'
+          full-paths: '(^|/)Cargo\.(toml|lock)$|^(scripts|packaging)/|^build\.rs$|^src/(drive/(os\.rs|parse/)|process/|updater\.rs)'
 
   fmt:
     needs: changes
