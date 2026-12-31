@@ -32,4 +32,4 @@ An optional local report is available if you want to see which lines the tests t
 ./scripts/coverage.sh report
 ```
 
-CI runs clippy and tests on Linux for every pull request. macOS (Intel/Apple Silicon), Windows and the AppImage run once a day, and on a pull request that changes dependencies, packaging or platform files. Validate available platforms, and at minimum run local fmt/clippy/test.
+CI runs clippy and tests on Linux for a pull request that changes code. macOS (Intel/Apple Silicon), Windows and the AppImage run once a day, and on a pull request that changes dependencies, packaging or platform files. Validate available platforms, and at minimum run local fmt/clippy/test.
