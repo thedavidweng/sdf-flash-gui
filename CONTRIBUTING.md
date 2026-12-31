@@ -12,4 +12,4 @@ cargo build --release
 
 Run `mise install` to install the hk hooks (a `cargo fmt` check before each commit); never bypass them with `--no-verify` or `HK=0`.
 
-All contribution rules live in [AGENTS.md](AGENTS.md): required local checks, the coverage gate, tests-in-the-same-commit, the comment policy (ADR 0002), and architecture decision records.
+All contribution rules live in [AGENTS.md](AGENTS.md): required local checks, when to add a test, the comment policy (ADR 0002), and architecture decision records.
