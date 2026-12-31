@@ -158,15 +158,17 @@ mod tests {
     use std::io::Write;
 
     fn with_tool(f: impl FnOnce(&str)) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "sdf-gate-{}-{}",
+            "sdf-gate-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         let path = dir.join("sdftool");
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(b"x").unwrap();
