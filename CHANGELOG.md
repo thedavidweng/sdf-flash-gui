@@ -83,6 +83,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - **changelog:** Sync CHANGELOG.md
 - **changelog:** Sync CHANGELOG.md
 - Run lightweight jobs on ubuntu-slim (#149)
+- **changelog:** Sync CHANGELOG.md (#150)
+- Test pull requests in a fast lane and the rest daily (#152)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
