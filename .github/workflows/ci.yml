@@ -264,8 +264,11 @@ jobs:
       - name: Require every job that ran to succeed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           echo "$RESULTS"
+          # A draft skips the tests. A pass here would still count when the draft becomes ready.
+          [ "$DRAFT" != true ] || exit 1
           for result in $RESULTS; do [ "$result" = success ] || [ "$result" = skipped ] || exit 1; done
 
   report:
