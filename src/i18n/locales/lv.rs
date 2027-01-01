@@ -29,7 +29,6 @@ super::translations! { fn t_lv {
     L10nKey::TitleExitWarning => r#"Iziešanas brīdinājums"#,
     L10nKey::LabelExitWarningMsg => r#"Brīdinājums: Notiek darbība!"#,
     L10nKey::LabelExitWarningDesc => r#"Lietotnes aizvēršana šobrīd var pārtraukt zibatmiņas procesu un sabojāt jūsu optisko diskdzīni."#,
-    L10nKey::LabelExitWarningAsk => r#"Vai tiešām vēlaties piespiest iziet?"#,
     L10nKey::BtnNoCancel => r#"Nē, atcelt"#,
     L10nKey::BtnYesForce => r#"Jā, piespiest iziet"#,
     L10nKey::TitleSettings => r#"Iestatījumi"#,

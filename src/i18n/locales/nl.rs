@@ -27,7 +27,6 @@ super::translations! { fn t_nl {
     L10nKey::TitleExitWarning => r#"Afsluitwaarschuwing"#,
     L10nKey::LabelExitWarningMsg => r#"Waarschuwing: Er is een bewerking bezig!"#,
     L10nKey::LabelExitWarningDesc => r#"Het sluiten van de applicatie nu kan het flashproces onderbreken en uw optische station beschadigen."#,
-    L10nKey::LabelExitWarningAsk => r#"Weet u zeker dat u geforceerd wilt afsluiten?"#,
     L10nKey::BtnNoCancel => r#"Nee, annuleren"#,
     L10nKey::BtnYesForce => r#"Ja, geforceerd afsluiten"#,
     L10nKey::TitleSettings => r#"Instellingen"#,

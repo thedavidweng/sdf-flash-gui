@@ -42,6 +42,11 @@ pub(super) fn show_status_controls(
                     .text(status),
             );
         }
+    } else {
+        let _ = ui.allocate_space(egui::vec2(
+            ui.available_width(),
+            ui.spacing().interact_size.y,
+        ));
     }
 
     ui.add_space(GAP_SMALL);

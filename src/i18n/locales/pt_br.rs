@@ -28,7 +28,6 @@ super::translations! { fn t_pt_br {
     L10nKey::TitleExitWarning => r#"Aviso de Saída"#,
     L10nKey::LabelExitWarningMsg => r#"Aviso: Uma operação está em andamento!"#,
     L10nKey::LabelExitWarningDesc => r#"Fechar o aplicativo agora pode interromper o processo de gravação e inutilizar sua unidade óptica."#,
-    L10nKey::LabelExitWarningAsk => r#"Tem certeza de que deseja forçar a saída?"#,
     L10nKey::BtnNoCancel => r#"Não, Cancelar"#,
     L10nKey::BtnYesForce => r#"Sim, Forçar Saída"#,
     L10nKey::TitleSettings => r#"Configurações"#,

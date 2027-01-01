@@ -29,7 +29,6 @@ super::translations! { fn t_ru {
     L10nKey::TitleExitWarning => r#"Предупреждение при выходе"#,
     L10nKey::LabelExitWarningMsg => r#"Внимание: Операция выполняется!"#,
     L10nKey::LabelExitWarningDesc => r#"Закрытие приложения сейчас может прервать процесс записи и вывести из строя ваш оптический привод."#,
-    L10nKey::LabelExitWarningAsk => r#"Вы уверены, что хотите принудительно выйти?"#,
     L10nKey::BtnNoCancel => r#"Нет, Отмена"#,
     L10nKey::BtnYesForce => r#"Да, Принудительный выход"#,
     L10nKey::TitleSettings => r#"Настройки"#,

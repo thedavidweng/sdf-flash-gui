@@ -29,7 +29,6 @@ super::translations! { fn t_ro {
     L10nKey::TitleExitWarning => r#"Avertisment de Ieșire"#,
     L10nKey::LabelExitWarningMsg => r#"Avertisment: O operațiune este în curs!"#,
     L10nKey::LabelExitWarningDesc => r#"Închiderea aplicației acum poate întrerupe procesul de scriere și poate defecta unitatea optică."#,
-    L10nKey::LabelExitWarningAsk => r#"Sigur doriți să forțați ieșirea?"#,
     L10nKey::BtnNoCancel => r#"Nu, Anulează"#,
     L10nKey::BtnYesForce => r#"Da, Forțează Ieșirea"#,
     L10nKey::TitleSettings => r#"Setări"#,

@@ -27,7 +27,6 @@ super::translations! { fn t_da {
     L10nKey::TitleExitWarning => r#"Advarsel ved lukning"#,
     L10nKey::LabelExitWarningMsg => r#"Advarsel: En handling er i gang!"#,
     L10nKey::LabelExitWarningDesc => r#"At lukke applikationen nu kan afbryde flash-processen og beskadige dit optiske drev."#,
-    L10nKey::LabelExitWarningAsk => r#"Er du sikker på, at du vil tvinge lukning?"#,
     L10nKey::BtnNoCancel => r#"Nej, annuller"#,
     L10nKey::BtnYesForce => r#"Ja, tving lukning"#,
     L10nKey::TitleSettings => r#"Indstillinger"#,

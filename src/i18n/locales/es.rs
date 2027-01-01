@@ -29,7 +29,6 @@ super::translations! { fn t_es {
     L10nKey::TitleExitWarning => r#"Aviso de salida"#,
     L10nKey::LabelExitWarningMsg => r#"Aviso: ¡Hay una operación en curso!"#,
     L10nKey::LabelExitWarningDesc => r#"Cerrar la aplicación ahora puede interrumpir el proceso de flasheo y dejar inútil su unidad óptica."#,
-    L10nKey::LabelExitWarningAsk => r#"¿Está seguro de que desea forzar la salida?"#,
     L10nKey::BtnNoCancel => r#"No, cancelar"#,
     L10nKey::BtnYesForce => r#"Sí, forzar salida"#,
     L10nKey::TitleSettings => r#"Configuración"#,

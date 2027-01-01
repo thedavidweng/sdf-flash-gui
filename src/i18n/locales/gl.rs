@@ -29,7 +29,6 @@ super::translations! { fn t_gl {
     L10nKey::TitleExitWarning => r#"Aviso de saída"#,
     L10nKey::LabelExitWarningMsg => r#"Aviso: Hai unha operación en curso!"#,
     L10nKey::LabelExitWarningDesc => r#"Pechar a aplicación agora pode interromper o proceso de gravación e inutilizar a súa unidade óptica."#,
-    L10nKey::LabelExitWarningAsk => r#"Ten a certeza de que desexa forzar a saída?"#,
     L10nKey::BtnNoCancel => r#"Non, Cancelar"#,
     L10nKey::BtnYesForce => r#"Si, Forzar saída"#,
     L10nKey::TitleSettings => r#"Axustes"#,

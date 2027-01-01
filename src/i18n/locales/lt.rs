@@ -29,7 +29,6 @@ super::translations! { fn t_lt {
     L10nKey::TitleExitWarning => r#"Išėjimo įspėjimas"#,
     L10nKey::LabelExitWarningMsg => r#"Įspėjimas: Vyksta operacija!"#,
     L10nKey::LabelExitWarningDesc => r#"Uždarius programą dabar gali būti nutrauktas įrašymo procesas ir sugadintas optinis diskas."#,
-    L10nKey::LabelExitWarningAsk => r#"Ar tikrai norite priverstinai išeiti?"#,
     L10nKey::BtnNoCancel => r#"Ne, atšaukti"#,
     L10nKey::BtnYesForce => r#"Taip, priverstinai išeiti"#,
     L10nKey::TitleSettings => r#"Nustatymai"#,

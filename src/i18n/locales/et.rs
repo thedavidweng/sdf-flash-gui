@@ -28,7 +28,6 @@ super::translations! { fn t_et {
     L10nKey::TitleExitWarning => r#"Väljumise hoiatus"#,
     L10nKey::LabelExitWarningMsg => r#"Hoiatus: Toiming on käimas!"#,
     L10nKey::LabelExitWarningDesc => r#"Rakenduse sulgemine võib katkestada välklambi protsessi ja kahjustada teie optilist seadet."#,
-    L10nKey::LabelExitWarningAsk => r#"Kas olete kindel, et soovite sundväljuda?"#,
     L10nKey::BtnNoCancel => r#"Ei, tühista"#,
     L10nKey::BtnYesForce => r#"Jah, sundvälju"#,
     L10nKey::TitleSettings => r#"Seaded"#,

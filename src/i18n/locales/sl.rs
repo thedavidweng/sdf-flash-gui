@@ -29,7 +29,6 @@ super::translations! { fn t_sl {
     L10nKey::TitleExitWarning => r#"Opozorilo ob izhodu"#,
     L10nKey::LabelExitWarningMsg => r#"Opozorilo: Operacija je v teku!"#,
     L10nKey::LabelExitWarningDesc => r#"Zapiranje aplikacije zdaj lahko prekine postopek flashanja in poškoduje vaš optični pogon."#,
-    L10nKey::LabelExitWarningAsk => r#"Ali ste prepričani, da želite prisilno izhoditi?"#,
     L10nKey::BtnNoCancel => r#"Ne, preklicati"#,
     L10nKey::BtnYesForce => r#"Da, prisilno izhoditi"#,
     L10nKey::TitleSettings => r#"Nastavitve"#,

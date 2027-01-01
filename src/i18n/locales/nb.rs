@@ -27,7 +27,6 @@ super::translations! { fn t_nb {
     L10nKey::TitleExitWarning => r#"Avslutningsadvarsel"#,
     L10nKey::LabelExitWarningMsg => r#"Advarsel: En handling pågår!"#,
     L10nKey::LabelExitWarningDesc => r#"Å lukke applikasjonen nå kan avbryte flash-prosessen og ødelegge den optiske stasjonen din."#,
-    L10nKey::LabelExitWarningAsk => r#"Er du sikker på at du vil tvinge avslutning?"#,
     L10nKey::BtnNoCancel => r#"Nei, avbryt"#,
     L10nKey::BtnYesForce => r#"Ja, tving avslutning"#,
     L10nKey::TitleSettings => r#"Innstillinger"#,
