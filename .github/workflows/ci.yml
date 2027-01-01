@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - id: changes
-        uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+        uses: thedavidweng/.github/changes@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
         with:
           full-paths: '(^|/)Cargo\.(toml|lock)$|^(scripts|packaging|assets)/|^build\.rs$|^tests/perf_gui\.rs$|^src/(drive/(os\.rs|parse/)|process/|(updater|test_support|gui/state/runtime|i18n/en)\.rs)'
 
@@ -253,6 +253,21 @@ jobs:
       - name: Run tests
         run: cargo test --target ${{ matrix.target }}
 
+  # The one required check for branch protection.
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: [changes, fmt, clippy, clippy-wasm, sdf-parser-policy, comment-policy, install-scripts, appimage, test]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Require every job that ran to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || [ "$result" = skipped ] || exit 1; done
+
   report:
     needs: [changes, fmt, clippy, clippy-wasm, sdf-parser-policy, comment-policy, install-scripts, appimage, test]
     if: ${{ always() && github.event_name == 'schedule' }}
@@ -262,6 +277,6 @@ jobs:
       actions: read # Find the last scheduled run that passed.
       issues: write # Open and close the failure issue.
     steps:
-      - uses: thedavidweng/.github/full-run-report@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+      - uses: thedavidweng/.github/full-run-report@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
         with:
           needs: ${{ toJSON(needs) }}
