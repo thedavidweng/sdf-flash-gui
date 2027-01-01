@@ -85,6 +85,8 @@ Entries are generated from [Conventional Commits](https://www.conventionalcommit
 - Run lightweight jobs on ubuntu-slim (#149)
 - **changelog:** Sync CHANGELOG.md (#150)
 - Test pull requests in a fast lane and the rest daily (#152)
+- **changelog:** Sync CHANGELOG.md (#153)
+- Require one check that covers every CI job (#154)
 ## [1.1.4] - 2026-10-17
 
 ### 🐛 Bug Fixes
